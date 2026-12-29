@@ -75,7 +75,7 @@ button:focus-visible, input:focus-visible, .drop:focus-within { outline: 3px sol
 
 #sheet { container-type: inline-size; }
 #sheet footer { min-height: 58px; display: flex; align-items: center; gap: 8px 16px; padding: 6px 2px; }
-#note { flex: 1; min-width: 0; font-size: 18px; }
+#count { flex: 1 0 auto; font-size: 19px; font-variant-numeric: tabular-nums; }
 .zoom, .after { display: flex; gap: 6px; }
 .zoom button { width: 38px; height: 38px; border-radius: 50%; font: 24px/1 var(--hand); color: var(--pencil-soft); }
 .zoom button:hover { background: #ecebe6; color: var(--pencil); }
@@ -89,7 +89,6 @@ button:focus-visible, input:focus-visible, .drop:focus-within { outline: 3px sol
 
 @container (max-width: 600px) {
   #sheet footer { flex-wrap: wrap; }
-  .done #note { flex-basis: 100%; margin-bottom: -6px; }
   .after button { padding-inline: 9px; margin-left: -4px; }
 }
 @container (max-width: 380px) { .after { gap: 0; } .after button { font-size: 16px; padding-inline: 7px; } }

@@ -97,7 +97,7 @@ export class Palette {
       for (let i = 0; i < bot; i++) spots.push([19 + g2 * (i + 0.5), 138 + 3 * Math.sin((Math.PI * (i + 0.5)) / bot)]);
     } else {
       const track = el('path', { d: S.track }), len = track.getTotalLength();
-      gap = len / (K - 1);
+      gap = len / Math.max(1, K - 1);
       for (let i = 0; i < K; i++) { const p = track.getPointAtLength(gap * i); spots.push([p.x, p.y]); }
     }
     const r = Math.min(S.maxR, gap * 0.43);
@@ -152,7 +152,7 @@ export class Palette {
     const i = this.current, n = this.left[i];
     this.smear.style.fill = css(this.palette[i]);
     this.nameText.textContent = `${i + 1} 号`;
-    this.leftText.textContent = n ? `还剩 ${n} 格` : '用完了';
+    this.leftText.textContent = `还剩 ${n} 格`;
   }
 
   center(i) {

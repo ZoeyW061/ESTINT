@@ -1,12 +1,12 @@
 // 把一张照片变成一道填色题。
 // 纯计算模块：不碰 DOM，浏览器的 Worker 和 Node 都能跑。
 //
-// 思路：
-//   1. 照片 -> Lab，轻微模糊，边界用低频噪声推歪
-//   2. 把画面切成一块块不规则的“补丁”，让补丁之间互换一部分平均色 —— 这就是“偏移”，
-//      轮廓因此断掉，填完之前很难认出是什么
-//   3. k-means 归成 10-20 个颜色，平滑、合并碎块、切开过大的块
-//   4. 边界矢量化成平滑曲线，算出每块写数字的位置
+// 目标：用不超过 150 个大大小小的色块，尽量忠实地拼出这张照片。
+//   1. 抹平：Kuwahara 滤波，把毛发、树叶这类细纹理抹成一片片平整的颜色，边缘保持锐利
+//   2. 打碎：切成几千个贴着边缘的小碎块（SNIC 超像素）
+//   3. 合并：每次合并“对画面影响最小”的一对邻居。平坦的天空很快并成大块，轮廓和细节留到最后
+//   4. 调色：从剩下的块里归纳出 10-20 种颜料，再带着颜料继续合并到目标格数
+//   5. 修边：把锯齿和毛刺抚平，矢量化成平滑曲线，算出每块写数字的位置
 
 // ---------- 随机数与噪声 ----------
 
@@ -68,16 +68,9 @@ export function labToRgb(L, a, b) {
   });
 }
 
-// 水粉颜料的彩度上限：蓝青色太艳会像荧光笔，暖色可以浓一点
-function gouacheCap([L, a, b]) {
-  const h = Math.atan2(b, a);
-  const cool = Math.max(0, Math.cos(h + 1.9)); // 青到蓝紫
-  return (44 - 20 * cool) * (L > 82 ? 1 - (L - 82) / 26 : 1);
-}
+const dist2 = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2;
 
-const dist3 = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-
-// ---------- 图像小工具 ----------
+// ---------- 抹平 ----------
 
 function boxBlur(src, W, H, r) {
   const tmp = new Float32Array(W * H), out = new Float32Array(W * H);
@@ -102,78 +95,299 @@ function boxBlur(src, W, H, r) {
   return out;
 }
 
-// 不规则的补丁：抖动网格上的 Voronoi，查询坐标再用噪声推歪，边界就像手撕的
-function tornCells(W, H, size, warp, seed) {
-  const cols = Math.ceil(W / size) + 2;
-  const ids = new Int32Array(W * H);
-  const f = 1 / (size * 0.7);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const px = x + warp * (noise2(x * f, y * f, seed + 1) + 0.4 * noise2(x * f * 2.7, y * f * 2.7, seed + 2));
-      const py = y + warp * (noise2(x * f, y * f, seed + 3) + 0.4 * noise2(x * f * 2.7, y * f * 2.7, seed + 4));
-      const gx = Math.floor(px / size), gy = Math.floor(py / size);
-      let best = 1e9, id = 0;
-      for (let j = -1; j <= 1; j++) {
-        for (let i = -1; i <= 1; i++) {
-          const cx = gx + i, cy = gy + j;
-          const qx = (cx + 0.15 + 0.7 * hash2(cx, cy, seed + 5)) * size;
-          const qy = (cy + 0.15 + 0.7 * hash2(cx, cy, seed + 6)) * size;
-          const d = (qx - px) ** 2 + (qy - py) ** 2;
-          if (d < best) { best = d; id = (cy + 2) * (cols + 4) + cx + 2; }
-        }
-      }
-      ids[y * W + x] = id;
+// 每个像素看左上、右上、左下、右下四个小窗，取颜色最均匀的那个窗的平均色。
+// 块内被抹平，跨过边缘的窗永远不会被选中，所以轮廓不糊。
+function kuwahara(X, W, H, r) {
+  const N = W * H, h = Math.max(1, Math.round(r / 2));
+  const mean = X.map((c) => boxBlur(c, W, H, h));
+  const va = new Float32Array(N);
+  X.forEach((c, k) => {
+    const sq = new Float32Array(N);
+    for (let i = 0; i < N; i++) sq[i] = c[i] * c[i];
+    const m2 = boxBlur(sq, W, H, h);
+    for (let i = 0; i < N; i++) va[i] += m2[i] - mean[k][i] ** 2;
+  });
+  const out = X.map(() => new Float32Array(N));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let best = Infinity, b = 0;
+    for (let q = 0; q < 4; q++) {
+      const px = Math.max(0, Math.min(W - 1, x + (q & 1 ? h : -h))), py = Math.max(0, Math.min(H - 1, y + (q & 2 ? h : -h)));
+      const p = py * W + px;
+      if (va[p] < best) { best = va[p]; b = p; }
     }
-  }
-  return ids;
-}
-
-// ---------- k-means ----------
-
-function kmeans(P, k, rand) {
-  const n = P.length;
-  const C = [P[Math.floor(rand() * n)].slice()];
-  const d2 = new Float64Array(n).fill(Infinity);
-  while (C.length < k) {
-    const c = C[C.length - 1];
-    let sum = 0;
-    for (let i = 0; i < n; i++) {
-      const d = dist3(P[i], c) ** 2;
-      if (d < d2[i]) d2[i] = d;
-      sum += d2[i];
-    }
-    let t = rand() * sum, i = 0;
-    while (i < n - 1 && (t -= d2[i]) > 0) i++;
-    C.push(P[i].slice());
-  }
-  for (let it = 0; it < 18; it++) {
-    const S = C.map(() => [0, 0, 0, 0]);
-    for (let i = 0; i < n; i++) {
-      let b = 0, bd = Infinity;
-      for (let j = 0; j < k; j++) {
-        const d = (P[i][0] - C[j][0]) ** 2 + (P[i][1] - C[j][1]) ** 2 + (P[i][2] - C[j][2]) ** 2;
-        if (d < bd) { bd = d; b = j; }
-      }
-      const s = S[b];
-      s[0] += P[i][0]; s[1] += P[i][1]; s[2] += P[i][2]; s[3]++;
-    }
-    for (let j = 0; j < k; j++) if (S[j][3]) C[j] = [S[j][0] / S[j][3], S[j][1] / S[j][3], S[j][2] / S[j][3]];
-  }
-  return C;
-}
-
-// ---------- 分块 ----------
-
-// 多数表决平滑：每个颜色的指示图做模糊，取最大者
-function smoothLabels(lab, W, H, k, r) {
-  const N = W * H, best = new Float32Array(N).fill(-1), out = new Uint8Array(N);
-  const ind = new Float32Array(N);
-  for (let c = 0; c < k; c++) {
-    for (let i = 0; i < N; i++) ind[i] = lab[i] === c ? 1 : 0;
-    const b = boxBlur(boxBlur(ind, W, H, r), W, H, r);
-    for (let i = 0; i < N; i++) if (b[i] > best[i]) { best[i] = b[i]; out[i] = c; }
+    const i = y * W + x;
+    out[0][i] = mean[0][b]; out[1][i] = mean[1][b]; out[2][i] = mean[2][b];
   }
   return out;
+}
+
+// ---------- 打碎 ----------
+
+class Heap {
+  constructor(cap) { this.k = new Float64Array(cap); this.v = new Int32Array(cap); this.n = 0; }
+  push(key, val) {
+    if (this.n === this.k.length) {
+      const k = new Float64Array(this.n * 2), v = new Int32Array(this.n * 2);
+      k.set(this.k); v.set(this.v); this.k = k; this.v = v;
+    }
+    let i = this.n++;
+    const { k, v } = this;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (k[p] <= key) break;
+      k[i] = k[p]; v[i] = v[p]; i = p;
+    }
+    k[i] = key; v[i] = val;
+  }
+  pop() {
+    const { k, v } = this, top = v[0];
+    this.topKey = k[0];
+    const key = k[--this.n], val = v[this.n];
+    let i = 0;
+    for (;;) {
+      let c = 2 * i + 1;
+      if (c >= this.n) break;
+      if (c + 1 < this.n && k[c + 1] < k[c]) c++;
+      if (k[c] >= key) break;
+      k[i] = k[c]; v[i] = v[c]; i = c;
+    }
+    k[i] = key; v[i] = val;
+    return top;
+  }
+}
+
+// SNIC：从网格上的种子同时往外长，谁的颜色更接近谁先占
+function superpixels(X, W, H, step) {
+  const N = W * H, lab = new Int32Array(N).fill(-1), seeds = [];
+  for (let y = step / 2; y < H; y += step) for (let x = step / 2; x < W; x += step) seeds.push([x | 0, y | 0]);
+  const S = seeds.map(() => [0, 0, 0, 0, 0, 0]);
+  const heap = new Heap(N * 2), M = 14 / step, D = [-1, 1, -W, W];
+  const cand = []; // 堆里存的是 cand 下标
+  const cp = new Int32Array(N * 5), cs = new Int32Array(N * 5);
+  let nc = 0;
+  seeds.forEach(([x, y], i) => { cp[nc] = y * W + x; cs[nc] = i; heap.push(0, nc++); });
+  while (heap.n) {
+    const c = heap.pop(), p = cp[c], s = cs[c];
+    if (lab[p] >= 0) continue;
+    lab[p] = s;
+    const q = S[s], x = p % W, y = (p / W) | 0;
+    q[0] += X[0][p]; q[1] += X[1][p]; q[2] += X[2][p]; q[3] += x; q[4] += y; q[5]++;
+    for (let d = 0; d < 4; d++) {
+      if ((d === 0 && x === 0) || (d === 1 && x === W - 1) || (d === 2 && y === 0) || (d === 3 && y === H - 1)) continue;
+      const t = p + D[d];
+      if (lab[t] >= 0 || nc >= cp.length) continue;
+      const n = q[5], tx = t % W, ty = (t / W) | 0;
+      const dc = (X[0][t] - q[0] / n) ** 2 + (X[1][t] - q[1] / n) ** 2 + (X[2][t] - q[2] / n) ** 2;
+      const ds = (tx - q[3] / n) ** 2 + (ty - q[4] / n) ** 2;
+      cp[nc] = t; cs[nc] = s;
+      heap.push(dc + ds * M * M, nc++);
+    }
+  }
+  cand.length = 0;
+  return { lab, n: seeds.length };
+}
+
+// ---------- 合并 ----------
+
+function adjacency(comp, W, H, n) {
+  const adj = Array.from({ length: n }, () => new Map());
+  const add = (a, b) => {
+    adj[a].set(b, (adj[a].get(b) || 0) + 1);
+    adj[b].set(a, (adj[b].get(a) || 0) + 1);
+  };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const p = y * W + x;
+    if (x < W - 1 && comp[p] !== comp[p + 1]) add(comp[p], comp[p + 1]);
+    if (y < H - 1 && comp[p] !== comp[p + W]) add(comp[p], comp[p + W]);
+  }
+  return adj;
+}
+
+
+// 一张“谁挨着谁”的图。合并只改图，最后再一次性写回像素
+class Patches {
+  constructor(comp, n, X, W, H, weight) {
+    Object.assign(this, { comp, W, H, n });
+    this.adj = adjacency(comp, W, H, n);
+    this.area = new Float64Array(n);
+    this.mass = new Float64Array(n); // 加权面积：画面中间的细节更值钱
+    this.sum = Array.from({ length: n }, () => [0, 0, 0]);
+    for (let i = 0; i < comp.length; i++) {
+      const c = comp[i], w = weight[i], s = this.sum[c];
+      this.area[c]++; this.mass[c] += w;
+      s[0] += X[0][i] * w; s[1] += X[1][i] * w; s[2] += X[2][i] * w;
+    }
+    this.parent = Int32Array.from({ length: n }, (_, i) => i);
+    this.stamp = new Int32Array(n);
+    this.alive = n;
+  }
+
+  mean(a) { const s = this.sum[a], m = this.mass[a] || 1; return [s[0] / m, s[1] / m, s[2] / m]; }
+  find(a) { const p = this.parent; while (p[a] !== a) a = p[a] = p[p[a]]; return a; }
+  live() { const out = []; for (let i = 0; i < this.n; i++) if (this.parent[i] === i && this.area[i]) out.push(i); return out; }
+
+  join(a, b) { // a 并入 b
+    const { adj, sum } = this;
+    this.parent[a] = b; this.area[b] += this.area[a]; this.mass[b] += this.mass[a];
+    for (let k = 0; k < 3; k++) sum[b][k] += sum[a][k];
+    for (const [c, w] of adj[a]) {
+      if (c === b) continue;
+      adj[c].delete(a);
+      adj[b].set(c, (adj[b].get(c) || 0) + w);
+      adj[c].set(b, (adj[c].get(b) || 0) + w);
+    }
+    adj[b].delete(a); adj[a].clear();
+    this.stamp[b]++; this.alive--;
+  }
+
+  // 合并后多出来的色差，除以共同边界的长度：边界越长、颜色越近，越该合并
+  cost(a, b) {
+    const d2 = dist2(this.mean(a), this.mean(b)), m = (this.mass[a] * this.mass[b]) / (this.mass[a] + this.mass[b]);
+    return (m * Math.pow(d2 + 0.4, 0.8)) / Math.pow(this.adj[a].get(b), 0.75);
+  }
+
+  mergeTo(target) {
+    const heap = new Heap(this.n * 8), rec = [];
+    const add = (a, b) => { rec.push([a, b, this.stamp[a], this.stamp[b]]); heap.push(this.cost(a, b), rec.length - 1); };
+    for (let a = 0; a < this.n; a++) if (this.parent[a] === a) for (const b of this.adj[a].keys()) if (a < b) add(a, b);
+    while (this.alive > target && heap.n) {
+      const [a, b, sa, sb] = rec[heap.pop()];
+      if (this.parent[a] !== a || this.parent[b] !== b || this.stamp[a] !== sa || this.stamp[b] !== sb) continue;
+      const [x, y] = this.area[a] < this.area[b] ? [a, b] : [b, a];
+      this.join(x, y);
+      for (const c of this.adj[y].keys()) add(y, c);
+    }
+  }
+
+  write() { // 写回像素，并重新编号
+    const id = new Int32Array(this.n).fill(-1), keep = [];
+    for (let i = 0; i < this.comp.length; i++) {
+      const r = this.find(this.comp[i]);
+      if (id[r] < 0) { id[r] = keep.length; keep.push(r); }
+      this.comp[i] = id[r];
+    }
+    return keep;
+  }
+}
+
+// ---------- 调色 ----------
+
+// 加权 k-means：小而醒目的颜色（鹿角、雪、花）也要分到一罐颜料
+function mixPaints(points, weights, k, rand) {
+  let best = null, bestErr = Infinity;
+  const n = points.length;
+  k = Math.min(k, n);
+  for (let trial = 0; trial < 8; trial++) {
+    const C = [points[weights.indexOf(Math.max(...weights))].slice()], d2 = new Float64Array(n).fill(Infinity);
+    while (C.length < k) {
+      let sum = 0;
+      for (let i = 0; i < n; i++) { d2[i] = Math.min(d2[i], dist2(points[i], C[C.length - 1])); sum += d2[i] * weights[i]; }
+      if (sum < 1e-6) break;
+      let t = rand() * sum, i = 0;
+      while (i < n - 1 && (t -= d2[i] * weights[i]) > 0) i++;
+      C.push(points[i].slice());
+    }
+    let err = 0;
+    for (let it = 0; it < 24; it++) {
+      const S = C.map(() => [0, 0, 0, 0]);
+      err = 0;
+      for (let i = 0; i < n; i++) {
+        const j = nearest(points[i], C), w = weights[i], s = S[j];
+        err += dist2(points[i], C[j]) * w;
+        s[0] += points[i][0] * w; s[1] += points[i][1] * w; s[2] += points[i][2] * w; s[3] += w;
+      }
+      S.forEach((s, j) => { if (s[3]) C[j] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]]; });
+    }
+    if (err < bestErr) { bestErr = err; best = C; }
+  }
+  return best;
+}
+
+function nearest(p, C) {
+  let b = 0, bd = Infinity;
+  for (let j = 0; j < C.length; j++) { const d = dist2(p, C[j]); if (d < bd) { bd = d; b = j; } }
+  return b;
+}
+
+// 带着颜料继续合并：同色的邻居直接连成一块，其余按“换成同一种颜料要付出多少色差”从小到大合并
+function settleColors(G, paints, { target, minArea }) {
+  const color = new Map(G.live().map((a) => [a, nearest(G.mean(a), paints)]));
+  const fuse = (a) => {
+    for (let again = true; again;) {
+      again = false;
+      for (const b of G.adj[a].keys()) if (color.get(b) === color.get(a)) {
+        const [x, y] = G.area[a] < G.area[b] ? [a, b] : [b, a];
+        G.join(x, y); color.delete(x); a = y; again = true;
+        break;
+      }
+    }
+    return a;
+  };
+  for (const a of G.live()) if (G.parent[a] === a) fuse(a);
+  const err = (a, c) => G.mass[a] * dist2(G.mean(a), paints[c]);
+  const plan = (a, b) => {
+    let c = 0, e = Infinity;
+    for (let j = 0; j < paints.length; j++) { const v = err(a, j) + err(b, j); if (v < e) { e = v; c = j; } }
+    return [(e - err(a, color.get(a)) - err(b, color.get(b)) + 1) / Math.pow(G.adj[a].get(b), 0.75), c];
+  };
+  for (;;) {
+    const live = G.live(), small = live.filter((a) => G.area[a] < minArea).sort((p, q) => G.area[p] - G.area[q]);
+    if (live.length <= 1 || (!small.length && live.length <= target)) break;
+    let best = Infinity, A = -1, B = -1, C = 0;
+    for (const a of small.length ? [small[0]] : live) for (const b of G.adj[a].keys()) {
+      if (!small.length && b < a) continue;
+      const [v, c] = plan(a, b);
+      if (v < best) { best = v; A = a; B = b; C = c; }
+    }
+    if (A < 0) break;
+    const [x, y] = G.area[A] < G.area[B] ? [A, B] : [B, A];
+    G.join(x, y); color.delete(x); color.set(y, C);
+    fuse(y);
+  }
+  return color;
+}
+
+// ---------- 修边 ----------
+
+// 边界上的像素重新选边站：既看颜色像谁，也看周围多数是谁。几轮下来毛刺就没了
+function tidyEdges(comp, colors, X, W, H, rounds, lambda) {
+  const D = [-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1];
+  for (let t = 0; t < rounds; t++) for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const p = y * W + x, me = comp[p];
+    if (comp[p - 1] === me && comp[p + 1] === me && comp[p - W] === me && comp[p + W] === me) continue;
+    let best = Infinity, pick = me;
+    for (let d = -1; d < 4; d++) {
+      const c = d < 0 ? me : comp[p + D[d]];
+      if (d >= 0 && c === me) continue;
+      const q = colors[c];
+      let e = Math.min(500, (X[0][p] - q[0]) ** 2 + (X[1][p] - q[1]) ** 2 + (X[2][p] - q[2]) ** 2);
+      for (let k = 0; k < 8; k++) if (comp[p + D[k]] !== c) e += k < 4 ? lambda : lambda * 0.7;
+      if (e < best) { best = e; pick = c; }
+    }
+    comp[p] = pick;
+  }
+}
+
+// 把锯齿磨圆：每块的形状稍微糊开一点，每个像素归给最“浓”的那一块
+function roundEdges(comp, n, W, H, r) {
+  const box = Array.from({ length: n }, () => [W, H, 0, 0]);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const b = box[comp[y * W + x]];
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y;
+  }
+  const best = new Float32Array(W * H), out = Int32Array.from(comp);
+  box.forEach(([x0, y0, x1, y1], id) => {
+    if (x1 < x0) return;
+    x0 = Math.max(0, x0 - 2 * r); y0 = Math.max(0, y0 - 2 * r); x1 = Math.min(W - 1, x1 + 2 * r); y1 = Math.min(H - 1, y1 + 2 * r);
+    const w = x1 - x0 + 1, h = y1 - y0 + 1, a = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (comp[(y + y0) * W + x + x0] === id) a[y * w + x] = 1;
+    const b = boxBlur(boxBlur(a, w, h, r), w, h, r);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = (y + y0) * W + x + x0, v = b[y * w + x];
+      if (v > best[p]) { best[p] = v; out[p] = id; }
+    }
+  });
+  comp.set(out);
 }
 
 // key 相同且四邻接的像素归为一块
@@ -214,83 +428,6 @@ function distanceMap(comp, W, H) {
       comp[p + W + 1] === v ? D[p + W + 1] + S2 : 0.7, comp[p + W - 1] === v ? D[p + W - 1] + S2 : 0.7);
   }
   return D;
-}
-
-function adjacency(comp, W, H, n) {
-  const adj = Array.from({ length: n }, () => new Map());
-  const add = (a, b) => {
-    adj[a].set(b, (adj[a].get(b) || 0) + 1);
-    adj[b].set(a, (adj[b].get(a) || 0) + 1);
-  };
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const p = y * W + x;
-    if (x < W - 1 && comp[p] !== comp[p + 1]) add(comp[p], comp[p + 1]);
-    if (y < H - 1 && comp[p] !== comp[p + W]) add(comp[p], comp[p + W]);
-  }
-  return adj;
-}
-
-// 把太小、太细的块并进邻居，直到数量合适。返回新的 {comp, color, n}
-function mergeSmall(comp, color, W, H, pal, { minArea, minR, target }) {
-  let n = color.length;
-  for (let round = 0; round < 6; round++) {
-    const area = new Float64Array(n), rad = new Float32Array(n);
-    const D = distanceMap(comp, W, H);
-    for (let i = 0; i < comp.length; i++) {
-      area[comp[i]]++;
-      if (D[i] > rad[comp[i]]) rad[comp[i]] = D[i];
-    }
-    const adj = adjacency(comp, W, H, n);
-    const parent = Int32Array.from({ length: n }, (_, i) => i);
-    const find = (a) => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
-    const col = Array.from(color);
-    let alive = n, changed = false;
-
-    const absorb = (a, b) => { // a 并入 b
-      parent[a] = b; area[b] += area[a]; rad[b] = Math.max(rad[a], rad[b]);
-      for (const [c, w] of adj[a]) {
-        if (c === b) continue;
-        adj[c].delete(a);
-        adj[b].set(c, (adj[b].get(c) || 0) + w);
-        adj[c].set(b, (adj[c].get(b) || 0) + w);
-      }
-      adj[b].delete(a); adj[a].clear();
-      alive--; changed = true;
-    };
-    const eat = (a) => {
-      let bb = -1, bs = -Infinity;
-      for (const [c, w] of adj[a]) {
-        const s = w / (12 + dist3(pal[col[a]], pal[col[c]]));
-        if (s > bs) { bs = s; bb = c; }
-      }
-      if (bb < 0) return;
-      absorb(a, bb);
-      // 合并后若挨着同色块，也连成一块
-      for (const c of [...adj[bb].keys()]) if (col[c] === col[bb] && adj[bb].has(c)) absorb(c, bb);
-    };
-
-    const order = [...Array(n).keys()].sort((a, b) => area[a] - area[b]);
-    for (const a of order) if (parent[a] === a && (area[a] < minArea || rad[a] < minR)) eat(a);
-    if (alive > target) {
-      // 二次按面积从小到大，凑到目标数量
-      while (alive > target) {
-        let s = -1;
-        for (let i = 0; i < n; i++) if (parent[i] === i && (s < 0 || area[i] < area[s])) s = i;
-        const before = alive;
-        eat(s);
-        if (alive === before) break;
-      }
-    }
-    const remap = new Int32Array(n).fill(-1), nc = [];
-    for (let i = 0; i < comp.length; i++) {
-      const r = find(comp[i]);
-      if (remap[r] < 0) { remap[r] = nc.length; nc.push(col[r]); }
-      comp[i] = remap[r];
-    }
-    color = nc; n = nc.length;
-    if (!changed) break;
-  }
-  return { comp, color, n };
 }
 
 // ---------- 矢量化 ----------
@@ -410,181 +547,85 @@ function stitch(chains, n) {
 
 // 再多就累人了
 export const MAX_REGIONS = 150;
-export const DEFAULTS = { colors: 14, regions: 130, drift: 0.5, seed: 8 };
+export const DEFAULTS = { colors: 14, regions: 150, seed: 1 };
+
+// 色相差别比明暗差别更要紧，不然颜料会全被深深浅浅的褐色占走
+const HUE = 1.5;
+const KUWA = [3, 4, 6];
 
 export function buildPuzzle(img, options = {}, onStep = () => {}) {
-  const { colors: K, regions, drift, seed } = { ...DEFAULTS, ...options };
+  const { colors: K, regions, seed } = { ...DEFAULTS, ...options };
   const target = Math.min(MAX_REGIONS, regions); // 说好最多几格，就绝不超过
   const { data, width: W, height: H } = img;
   const N = W * H, rand = mulberry32(seed * 7919 + 13);
   const unit = Math.sqrt(N / (960 * 720)); // 所有尺寸都按画面大小缩放
 
   onStep('颜色');
-  let L = new Float32Array(N), A = new Float32Array(N), B = new Float32Array(N);
+  let X = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
   for (let i = 0; i < N; i++) {
     const c = rgbToLab(data[4 * i], data[4 * i + 1], data[4 * i + 2]);
-    L[i] = c[0]; A[i] = c[1]; B[i] = c[2];
+    X[0][i] = c[0]; X[1][i] = c[1] * HUE; X[2][i] = c[2] * HUE;
   }
-  const br = Math.max(1, Math.round(3 * unit));
-  for (let t = 0; t < 2; t++) { L = boxBlur(L, W, H, br); A = boxBlur(A, W, H, br); B = boxBlur(B, W, H, br); }
+  for (const r of KUWA) X = kuwahara(X, W, H, Math.max(2, r * unit));
 
-  // —— 偏移一：边界推歪 ——
-  onStep('偏移');
-  const amp = 30 * unit * drift, f1 = 1 / (120 * unit), f2 = 1 / (42 * unit);
-  const X = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const dx = amp * (noise2(x * f1, y * f1, seed + 11) + 0.5 * noise2(x * f2, y * f2, seed + 12));
-    const dy = amp * (noise2(x * f1, y * f1, seed + 13) + 0.5 * noise2(x * f2, y * f2, seed + 14));
-    const sx = Math.max(0, Math.min(W - 1, Math.round(x + dx)));
-    const sy = Math.max(0, Math.min(H - 1, Math.round(y + dy)));
-    const s = sy * W + sx, p = y * W + x;
-    X[0][p] = L[s]; X[1][p] = A[s]; X[2][p] = B[s];
-  }
-
-  // —— 偏移二：补丁互换平均色 ——
-  const cellSize = 118 * unit;
-  const cells = tornCells(W, H, cellSize, 34 * unit, seed + 20);
-  const stat = new Map();
-  for (let i = 0; i < N; i++) {
-    let s = stat.get(cells[i]);
-    if (!s) stat.set(cells[i], (s = { m: [0, 0, 0], n: 0 }));
-    s.m[0] += X[0][i]; s.m[1] += X[1][i]; s.m[2] += X[2][i]; s.n++;
-  }
-  const list = [...stat.values()];
-  for (const s of list) s.m = s.m.map((v) => v / s.n);
-  const perm = list.map((_, i) => i);
-  for (let i = perm.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [perm[i], perm[j]] = [perm[j], perm[i]]; }
-  const swap = Math.min(0.92, drift * 0.95), squeeze = 1 - 0.3 * drift;
-  list.forEach((s, i) => {
-    const o = list[perm[i]].m;
-    s.to = s.m.map((v, c) => v + (o[c] - v) * swap * (0.7 + 0.6 * rand()));
-    s.to[1] += (rand() - 0.5) * 16 * drift; s.to[2] += (rand() - 0.5) * 16 * drift;
-  });
-  for (let i = 0; i < N; i++) {
-    const s = stat.get(cells[i]);
-    for (let c = 0; c < 3; c++) X[c][i] = s.to[c] + (X[c][i] - s.m[c]) * squeeze;
-  }
-
-  // —— 归成 K 个颜色 ——
-  onStep('归色');
-  const samples = [];
-  const hop = Math.max(1, Math.floor(N / 9000));
-  for (let i = 0; i < N; i += hop) samples.push([X[0][i], X[1][i] * 1.25, X[2][i] * 1.25]);
-  const cent = kmeans(samples, K, rand);
-  let lab = new Uint8Array(N);
-  for (let i = 0; i < N; i++) {
-    let b = 0, bd = Infinity;
-    const l = X[0][i], a = X[1][i] * 1.25, bb = X[2][i] * 1.25;
-    for (let j = 0; j < K; j++) {
-      const c = cent[j], d = (l - c[0]) ** 2 + (a - c[1]) ** 2 + (bb - c[2]) ** 2;
-      if (d < bd) { bd = d; b = j; }
-    }
-    lab[i] = b;
-  }
-  const pal = cent.map((c) => [c[0], c[1] / 1.25, c[2] / 1.25]);
-  lab = smoothLabels(lab, W, H, K, Math.max(2, Math.round(4 * unit)));
-  lab = smoothLabels(lab, W, H, K, Math.max(2, Math.round(4 * unit)));
-
-  // —— 分块 ——
   onStep('分块');
-  const minR = 8.5 * unit, minArea = 420 * unit * unit;
-  let cc = components(lab, W, H);
-  let R = mergeSmall(cc.comp, cc.seeds.map((s) => lab[s]), W, H, pal, { minArea, minR, target: Math.round(target * 0.82) });
-
-  // 太大的块切开，切出来的几片给相近的不同颜色
-  const maxArea = Math.max((N / target) * 3.2, 9000 * unit * unit);
-  {
-    const area = new Float64Array(R.n);
-    for (let i = 0; i < N; i++) area[R.comp[i]]++;
-    const fine = tornCells(W, H, Math.sqrt(maxArea) * 0.85, 30 * unit, seed + 40);
-    const M = 1 << 20;
-    const key = new Float64Array(N);
-    for (let i = 0; i < N; i++) key[i] = area[R.comp[i]] > maxArea ? R.comp[i] * M + 1 + fine[i] : R.comp[i] * M;
-    const c2 = components(key, W, H);
-    const color = c2.seeds.map((s) => R.color[R.comp[s]]);
-    const big = c2.seeds.map((s) => area[R.comp[s]] > maxArea);
-    // 先把切碎的小片并回去，再上色，否则同色片会立刻重新粘上
-    const adj = adjacency(c2.comp, W, H, c2.count);
-    for (let i = 0; i < c2.count; i++) {
-      if (!big[i]) continue;
-      const near = new Set([...adj[i].keys()].map((j) => color[j]));
-      if (!near.has(color[i])) continue;
-      const opts = pal.map((p, j) => j).filter((j) => !near.has(j) && j !== color[i])
-        .sort((a, b) => dist3(pal[a], pal[color[i]]) - dist3(pal[b], pal[color[i]]));
-      if (opts.length) color[i] = opts[Math.floor(rand() * Math.min(3, opts.length))];
-    }
-    R = mergeSmall(c2.comp, color, W, H, pal, { minArea, minR, target });
+  const weight = new Float32Array(N); // 主角通常靠近中间
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = (x / W - 0.5) / 0.42, dy = (y / H - 0.5) / 0.42;
+    weight[y * W + x] = 0.55 + 0.9 * Math.exp(-0.5 * (dx * dx + dy * dy));
   }
+  const sp = superpixels(X, W, H, Math.max(4, 6.5 * unit));
+  let G = new Patches(sp.lab, sp.n, X, W, H, weight);
+  G.alive = G.live().length;
+  G.mergeTo(target * 4);
 
-  // —— 偏移三：少数块干脆换个颜色；顺便保证每个颜色都有活干 ——
-  const adj = adjacency(R.comp, W, H, R.n);
-  const uses = () => { const u = new Array(K).fill(0); R.color.forEach((c) => u[c]++); return u; };
-  for (let i = 0; i < R.n; i++) {
-    if (rand() > 0.22 * drift) continue;
-    const near = new Set([...adj[i].keys()].map((j) => R.color[j]));
-    const opts = pal.map((p, j) => j).filter((j) => !near.has(j) && j !== R.color[i])
-      .sort((a, b) => dist3(pal[a], pal[R.color[i]]) - dist3(pal[b], pal[R.color[i]])).slice(0, 5);
-    if (opts.length) R.color[i] = opts[Math.floor(rand() * opts.length)];
-  }
-  const floor = Math.min(5, Math.floor(R.n / K / 2));
-  for (let c = 0; c < K; c++) {
-    for (let u = uses(); u[c] < floor; u = uses()) {
-      let bi = -1, bd = Infinity;
-      for (let i = 0; i < R.n; i++) {
-        if (R.color[i] === c || u[R.color[i]] <= floor + 1) continue;
-        if ([...adj[i].keys()].some((j) => R.color[j] === c)) continue;
-        const d = dist3(pal[R.color[i]], pal[c]);
-        if (d < bd) { bd = d; bi = i; }
-      }
-      if (bi < 0) break;
-      R.color[bi] = c;
+  onStep('归色');
+  const live = G.live();
+  let paints = mixPaints(live.map((a) => G.mean(a)), live.map((a) => Math.pow(G.mass[a], 0.6)), K, rand);
+  const minArea = 210 * unit * unit, minR = 5 * unit;
+  let color = settleColors(G, paints, { target, minArea });
+  let keep = G.write(), comp = G.comp;
+  let cols = keep.map((a) => color.get(a));
+
+  // 修边之后可能掉下碎渣、也可能有块变得太细，收拾到干净为止
+  for (let pass = 0; pass < 6; pass++) {
+    if (pass < 4) {
+      if (pass < 2) tidyEdges(comp, cols.map((c) => paints[c]), X, W, H, 5, 30);
+      roundEdges(comp, cols.length, W, H, Math.max(1, Math.round((pass ? 2 : 3) * unit)));
     }
+    const cc = components(comp, W, H);
+    cols = cc.seeds.map((s) => cols[comp[s]]);
+    comp = cc.comp;
+    G = new Patches(comp, cc.count, X, W, H, weight);
+    const D = distanceMap(comp, W, H), rad = new Float32Array(cc.count);
+    for (let i = 0; i < N; i++) if (D[i] > rad[comp[i]]) rad[comp[i]] = D[i];
+    let thin = 0;
+    for (let a = 0; a < cc.count; a++) if (rad[a] < minR && G.area[a] >= minArea) { G.area[a] = minArea * 0.5; thin++; }
+    // 沿用已经定下的颜色
+    color = settleColors(G, paints, { target, minArea });
+    keep = G.write(); comp = G.comp;
+    cols = keep.map((a) => color.get(a));
+    if (pass >= 3 && !thin) break;
   }
 
-  // —— 偏移四：颜料本身也调偏一点 ——
-  // 照片里大片的灰褐色直接拿来画会很闷。提亮、提彩，再按深浅把色相拧开：
-  // 深的往梅子色和靛蓝走，浅的往杏黄和薄荷走，最后把太像的颜色互相推开。
-  const paint = pal.map((p) => {
-    const chroma = Math.hypot(p[1], p[2]);
-    let h = chroma < 2.5 ? rand() * Math.PI * 2 : Math.atan2(p[2], p[1]);
-    const warm = Math.cos(h - 1.1) > 0;
-    h += ((p[0] - 58) / 40) * (warm ? 0.75 : -0.6) + (rand() - 0.5) * 0.35;
-    const light = 38 + Math.max(0, Math.min(1, (p[0] - 12) / 80)) * 54;
-    const c = Math.min(46, 13 + chroma * 1.15) * (light > 86 ? 0.55 : 1);
-    return [light, Math.cos(h) * c, Math.sin(h) * c];
-  });
-  const want = 25 - K * 0.45;
-  const tame = (q) => {
-    q[0] = Math.min(94, Math.max(34, q[0]));
-    const c = Math.hypot(q[1], q[2]), cap = gouacheCap(q);
-    if (c > cap) { q[1] *= cap / c; q[2] *= cap / c; }
-  };
-  paint.forEach(tame);
-  for (let it = 0; it < 160; it++) {
-    for (let i = 0; i < K; i++) for (let j = i + 1; j < K; j++) {
-      const d = dist3(paint[i], paint[j]);
-      if (d >= want) continue;
-      const push = (want - d) / 6 / Math.max(d, 0.5);
-      for (let c = 0; c < 3; c++) {
-        const v = (paint[i][c] - paint[j][c] || rand() - 0.5) * push * (c ? 1.1 : 0.7);
-        paint[i][c] += v; paint[j][c] -= v;
-      }
-    }
-    paint.forEach(tame);
-  }
-  // 编号：从冷到暖、从浅到深绕一圈，摆在调色盘上好看
-  const hue = (p) => Math.atan2(p[2], p[1]);
-  const isGray = (p) => Math.hypot(p[1], p[2]) < 7;
+  // 没用上的颜料不摆出来；用上的按实际填色区域重新取一次平均色
+  const acc = paints.map(() => [0, 0, 0, 0]);
+  for (let i = 0; i < N; i++) { const s = acc[cols[comp[i]]]; s[0] += X[0][i]; s[1] += X[1][i]; s[2] += X[2][i]; s[3]++; }
+  const used = acc.map((s, i) => i).filter((i) => acc[i][3]);
+  // 颜色照照片来，只把最暗的地方提亮一点点，不然几罐深色看着都像黑的
+  const paint = used.map((i) => { const [l, a, b, n] = acc[i]; return [10 + (l / n) * 0.9, (a / n / HUE) * 1.15, (b / n / HUE) * 1.15]; });
+
+  // 编号：从冷到暖绕一圈，灰白在前
+  const hue = (p) => Math.atan2(p[2], p[1]), gray = (p) => Math.hypot(p[1], p[2]) < 6;
   const order = paint.map((_, i) => i).sort((a, b) => {
-    const ga = isGray(paint[a]), gb = isGray(paint[b]);
+    const ga = gray(paint[a]), gb = gray(paint[b]);
     if (ga !== gb) return ga ? -1 : 1;
     return ga ? paint[b][0] - paint[a][0] : hue(paint[a]) - hue(paint[b]);
   });
-  const rank = new Array(K);
-  order.forEach((c, i) => (rank[c] = i));
-  const palette = order.map((c) => labToRgb(...paint[c]));
+  const rank = new Map(order.map((j, i) => [used[j], i]));
+  const palette = order.map((j) => labToRgb(...paint[j]));
 
-  return describe({ width: W, height: H, labels: Uint16Array.from(R.comp), palette, colors: R.color.map((c) => rank[c]) }, onStep);
+  return describe({ width: W, height: H, labels: Uint16Array.from(comp), palette, colors: cols.map((c) => rank.get(c)) }, onStep);
 }
 
 // 由“哪个像素属于哪块”算出游戏要用的一切：轮廓线、数字位置、大小、朝向

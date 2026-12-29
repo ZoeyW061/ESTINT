@@ -56,8 +56,6 @@ export const sound = {
     s.start(t, Math.random()); s.stop(t + len + 0.1);
   },
   dip() { if (ready()) pluck(3, 0, 0.04); },
-  wrong() { if (ready()) { pluck(-6, 0, 0.09); pluck(-7, 0.07, 0.06); } },
-  drop() { if (ready()) { pluck(12, 0, 0.06); pluck(14, 0.09, 0.05); } },
   empty() { if (ready()) [5, 7, 9, 12].forEach((n, i) => pluck(n, i * 0.09, 0.1)); },
   finale() { if (ready()) [0, 2, 4, 5, 7, 9, 10, 12, 14, 15].forEach((n, i) => pluck(n, i * 0.32, 0.12)); },
 };

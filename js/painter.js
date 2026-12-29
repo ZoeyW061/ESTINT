@@ -42,14 +42,14 @@ export class Stroke {
     m.stroke(path); // 稍微盖过铅笔线，相邻两块之间不留白缝
     this.path = path;
 
-    this.size = Math.max(9, Math.min(32, Math.sqrt(region.area) * 0.27));
+    this.size = Math.max(9, Math.min(46, Math.sqrt(region.area) * 0.27));
     this.route(puzzle, from, rand);
     this.hairs = this.makeHairs(rand);
     this.done = 0; // 已经画到的点
     this.k = this.ink.getContext('2d');
     this.k.setTransform(SCALE, 0, 0, SCALE, -this.ox * SCALE, -this.oy * SCALE);
     this.k.lineJoin = 'round';
-    this.duration = Math.max(480, Math.min(1450, 380 + this.length * 0.85));
+    this.duration = Math.max(480, Math.min(2000, 380 + this.length * 0.8));
     this.head = this.pts[0];
   }
 

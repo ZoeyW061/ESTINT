@@ -32,7 +32,7 @@ const saveProgress = () => store.write({ order: game.order, color: game.color, i
 
 // ---------- 出题 ----------
 
-const STEPS = { 颜色: '正在看照片', 偏移: '正在把线条弄歪', 归色: '正在调颜料', 分块: '正在分格子', 描线: '正在描线稿' };
+const STEPS = { 颜色: '正在看照片', 归色: '正在调颜料', 分块: '正在分格子', 描线: '正在描线稿' };
 
 function askWorker(msg) {
   return new Promise((resolve, reject) => {
@@ -83,7 +83,7 @@ async function begin({ source, packed, options, order = [], color = 0, id }) {
   setPhase('loading');
   body.classList.remove('done', 'busy');
   game.strokes = []; ripple = wiggle = null; photoAmount = 0;
-  note('');
+  $('count').textContent = '';
   loading('正在描线稿');
   const isExample = source === 'example';
   const photoReady = loadImage(isExample ? EXAMPLE.photo : source);
@@ -116,6 +116,7 @@ async function begin({ source, packed, options, order = [], color = 0, id }) {
   pick(clamp(color, 0, totals.length - 1), true);
   loading();
   const valid = order.filter((id, i) => puzzle.regions[id] && order.indexOf(id) === i);
+  count();
   if (valid.length) {
     await repaint(valid, mine);
     if (mine !== round) return;
@@ -128,11 +129,10 @@ async function begin({ source, packed, options, order = [], color = 0, id }) {
     if (!ok) store.write({ source: 'example', packed: null, order: [], color: 0 });
   }
   if (game.filled.size === puzzle.regions.length) {
-    setPhase('done'); body.classList.add('done'); photoAmount = 1; note('原来是这张照片。'); layout(true);
+    setPhase('done'); body.classList.add('done'); photoAmount = 1; layout(true);
     await photoReady;
   } else {
     setPhase('play');
-    if (game.filled.size) progress(); else note('选一种颜料，点同号的格子。');
   }
   dirty = true;
 }
@@ -148,6 +148,7 @@ async function repaint(ids, mine) {
     if (i % 10 === 9) { await new Promise(requestAnimationFrame); if (mine !== round) return; }
   }
   game.left.forEach((n, c) => palette.setLeft(c, n));
+  count();
   if (!game.left[game.color]) pick(nextColor(), true);
 }
 
@@ -348,12 +349,8 @@ document.documentElement.addEventListener('pointerleave', () => { hand.inside = 
 
 // ---------- 玩法 ----------
 
-const note = (t) => { $('note').textContent = t; };
-let noteTimer;
-function progress() {
-  note(`${game.filled.size}/${game.puzzle.regions.length}`);
-}
-function flash(t, ms = 2200) { note(t); clearTimeout(noteTimer); noteTimer = setTimeout(() => { if (game.phase === 'play') progress(); }, ms); }
+// 左下角永远只有：填好的格子数/总格子数
+const count = () => { $('count').textContent = `${game.filled.size}/${game.puzzle.regions.length}`; };
 
 function pick(i) {
   game.color = i;
@@ -384,8 +381,6 @@ function tap(px, py, slop) {
   if (!r || game.filled.has(r.id)) return;
   if (r.color !== game.color) {
     wiggle = { id: r.id, at: performance.now() };
-    sound.wrong();
-    flash(`这一格要用 ${r.color + 1} 号。`);
     return;
   }
   fill(r, [x, y]);
@@ -402,14 +397,14 @@ function fill(r, from) {
   palette.setLeft(r.color, left);
   sound.brush(s.duration, s.length / (Math.sqrt(r.area) * 1.4));
   saveProgress();
-  if (left) { clearTimeout(noteTimer); progress(); return; }
+  count();
+  if (left) return;
   // 这个颜色找全了：颜料坑空掉，顺手蘸下一个
   setTimeout(() => sound.empty(), 650);
   if (game.filled.size < puzzle.regions.length) {
-    flash(`${r.color + 1} 号用完了。`, 2600);
     const c = r.color, mine = round;
     setTimeout(() => { if (mine === round && game.phase === 'play' && game.color === c) { pick(nextColor()); tip.bob = 1; } }, 1350);
-  } else note('填满了。');
+  }
 }
 
 function hint() {
@@ -422,7 +417,6 @@ function hint() {
   const s = Math.max(cam.s, Math.min(9 / r.r, cam.fit * 7)), x = r.x * cam.s + cam.x, y = r.y * cam.s + cam.y;
   if (s > cam.s * 1.02 || x < 40 || y < 40 || x > cam.w - 40 || y > cam.h - 40) glideTo({ s, x: cam.w / 2 - r.x * s, y: cam.h / 2 - r.y * s });
   ripple = { id: r.id, at: performance.now() + 150 };
-  sound.drop();
 }
 
 // ---------- 照片浮现 ----------
@@ -445,8 +439,6 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function finale() {
   const mine = round, { width: W, height: H } = game.puzzle, last = game.puzzle.regions[game.order[game.order.length - 1]];
   setPhase('reveal');
-  clearTimeout(noteTimer);
-  note('填满了。等颜料干一下。');
   await wait(900);
   if (mine !== round) return;
   body.classList.add('done', 'busy');
@@ -462,24 +454,23 @@ async function finale() {
   if (!(await animatePhoto(1, 5600))) return;
   setPhase('done');
   body.classList.remove('busy');
-  note('原来是这张照片。');
 }
 
 async function replay() {
   if (game.phase !== 'done') return;
   const mine = round, { puzzle } = game;
   setPhase('reveal'); body.classList.add('busy');
-  note('从第一笔开始。');
   photoAmount = 0;
   game.paint.getContext('2d').setTransform(1, 0, 0, 1, 0, 0);
   game.paint.getContext('2d').clearRect(0, 0, game.paint.width, game.paint.height);
   game.filled = new Set();
+  count();
   const gap = clamp(11000 / game.order.length, 24, 110);
   for (const id of game.order) {
     const r = puzzle.regions[id];
     const s = new Stroke(r, puzzle, game.paths.regions[id], puzzle.palette[r.color], [r.x, r.y]);
     s.duration = 420; s.at = performance.now(); s.px = s.py = 0;
-    game.strokes.push(s); game.filled.add(id);
+    game.strokes.push(s); game.filled.add(id); count();
     await wait(gap);
     if (mine !== round) return;
   }
@@ -488,7 +479,6 @@ async function replay() {
   if (!(await animatePhoto(1, 3200))) return;
   setPhase('done'); body.classList.remove('busy');
   $('flip').textContent = '看填色画';
-  note('原来是这张照片。');
 }
 
 async function flip() {
@@ -583,12 +573,11 @@ addEventListener('keydown', (e) => {
 // ---------- 下一张 ----------
 
 let chosen = null; // 选中的照片 data URL；'example' 表示示例
-const opts = ['colors', 'regions', 'drift'];
-const driftWord = (v) => (v < 0.35 ? '有点像' : v < 0.65 ? '猜不出' : '完全乱');
+const opts = ['colors', 'regions'];
 function showOpts() {
   for (const k of opts) {
     const v = +$(`o-${k}`).value;
-    $(`o-${k}`).parentElement.querySelector('output').textContent = k === 'colors' ? `${v} 种` : k === 'regions' ? `最多 ${v} 格` : driftWord(v);
+    $(`o-${k}`).parentElement.querySelector('output').textContent = k === 'colors' ? `最多 ${v} 种` : `最多 ${v} 格`;
   }
 }
 opts.forEach((k) => { $(`o-${k}`).oninput = showOpts; });
@@ -607,7 +596,7 @@ function choose(src) {
 function openSetup() {
   choose(game.source);
   $('file').value = '';
-  $('o-colors').value = DEFAULTS.colors; $('o-regions').value = DEFAULTS.regions; $('o-drift').value = DEFAULTS.drift;
+  $('o-colors').value = DEFAULTS.colors; $('o-regions').value = DEFAULTS.regions;
   showOpts();
   const busy = game.phase === 'play' && game.filled.size;
   $('setup-warn').textContent = busy ? '开始新的一张后，现在这张的进度会清掉。' : '';
@@ -638,8 +627,8 @@ const drop = $('drop');
 drop.addEventListener('drop', (e) => takeFile(e.dataTransfer.files[0]));
 
 $('start').onclick = () => {
-  const o = { colors: +$('o-colors').value, regions: +$('o-regions').value, drift: +$('o-drift').value };
-  const plain = chosen === 'example' && o.colors === DEFAULTS.colors && o.regions === DEFAULTS.regions && o.drift === DEFAULTS.drift;
+  const o = { colors: +$('o-colors').value, regions: +$('o-regions').value };
+  const plain = chosen === 'example' && o.colors === DEFAULTS.colors && o.regions === DEFAULTS.regions;
   setup.close();
   game.photo = null;
   start({ source: chosen, options: plain ? undefined : { ...o, seed: 1 + Math.floor(Math.random() * 9999) } });

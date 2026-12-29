@@ -1,7 +1,7 @@
 // 把示例照片预先算成一道题，这样打开网页就能画，而且每个人看到的都一样。
 // 用法：
 //   magick assets/example.jpg -resize 960x960 -depth 8 /tmp/photo.ppm
-//   node tools/bake.mjs /tmp/photo.ppm assets/example.json '{"seed":8}'
+//   node tools/bake.mjs /tmp/photo.ppm assets/example.json
 import fs from 'node:fs';
 import { buildPuzzle, pack } from '../js/segment.js';
 

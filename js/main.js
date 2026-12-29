@@ -1,7 +1,7 @@
 import { pack, unpack, buildPuzzle, describe, DEFAULTS } from './segment.js';
 import { Stroke, Reveal, makePaths, SCALE } from './painter.js';
 import { Palette } from './palette.js';
-import { namePalette, css } from './colors.js';
+import { css } from './colors.js';
 import { sound } from './sound.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +15,7 @@ const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
 
 // 整局游戏的状态
 export const game = {
-  puzzle: null, paths: null, names: [], photo: null, source: 'example', packed: null,
+  puzzle: null, paths: null, photo: null, source: 'example', packed: null,
   filled: new Set(), order: [], left: [], color: 0, phase: 'loading', // loading | play | reveal | done
   strokes: [], paint: document.createElement('canvas'),
 };
@@ -98,7 +98,7 @@ async function begin({ source, packed, options, order = [], color = 0 }) {
   }
   if (mine !== round) return;
   const custom = !isExample || !!options || !!packed;
-  Object.assign(game, { puzzle, source, packed: custom ? packed || pack(puzzle) : null, paths: makePaths(puzzle), names: namePalette(puzzle.palette) });
+  Object.assign(game, { puzzle, source, packed: custom ? packed || pack(puzzle) : null, paths: makePaths(puzzle) });
   game.allLines = new Path2D();
   game.paths.lines.forEach((p) => game.allLines.addPath(p));
   photoReady.then((im) => { if (mine === round) game.photo = im; });
@@ -108,7 +108,7 @@ async function begin({ source, packed, options, order = [], color = 0 }) {
   puzzle.regions.forEach((r) => totals[r.color]++);
   game.left = totals.slice();
   game.filled = new Set(); game.order = [];
-  palette = new Palette($('palette'), { palette: puzzle.palette, names: game.names, totals }, (i) => { pick(i); dip(); });
+  palette = new Palette($('palette'), { palette: puzzle.palette, totals }, (i) => { pick(i); dip(); });
   document.fonts?.load('20px WenKai', '0123456789').then(() => (dirty = true), () => {});
 
   layout(true);
@@ -174,7 +174,7 @@ function layout(reset, again = 0) {
     if (body.classList.contains('done')) h = Math.min(h, w * (H / W)); // 画完了，画纸收成照片大小
   } else {
     const side = clamp(innerWidth * 0.23, 200, 330) + parseFloat(cs.columnGap);
-    const k = Math.min((innerWidth - padX - sheetX - side) / W, (innerHeight - padY - sheetY - 14) / H);
+    const k = Math.min((innerWidth - padX - sheetX - side) / W, (innerHeight - padY - sheetY) / H);
     w = W * k; h = H * k;
   }
   view.style.width = `${Math.floor(w)}px`; view.style.height = `${Math.floor(h)}px`;
@@ -350,8 +350,7 @@ document.documentElement.addEventListener('pointerleave', () => { hand.inside = 
 const note = (t) => { $('note').textContent = t; };
 let noteTimer;
 function progress() {
-  const n = game.puzzle.regions.length - game.filled.size;
-  note(n ? `填好 ${game.filled.size} 格，还剩 ${n} 格。` : '填满了。');
+  note(`${game.filled.size}/${game.puzzle.regions.length}`);
 }
 function flash(t, ms = 2200) { note(t); clearTimeout(noteTimer); noteTimer = setTimeout(() => { if (game.phase === 'play') progress(); }, ms); }
 
@@ -385,7 +384,7 @@ function tap(px, py, slop) {
   if (r.color !== game.color) {
     wiggle = { id: r.id, at: performance.now() };
     sound.wrong();
-    flash(`这一格要用 ${r.color + 1} 号，${game.names[r.color]}。`);
+    flash(`这一格要用 ${r.color + 1} 号。`);
     return;
   }
   fill(r, [x, y]);
@@ -406,7 +405,7 @@ function fill(r, from) {
   // 这个颜色找全了：颜料坑空掉，顺手蘸下一个
   setTimeout(() => sound.empty(), 650);
   if (game.filled.size < puzzle.regions.length) {
-    flash(`${r.color + 1} 号${game.names[r.color]}用完了。`, 2600);
+    flash(`${r.color + 1} 号用完了。`, 2600);
     const c = r.color, mine = round;
     setTimeout(() => { if (mine === round && game.phase === 'play' && game.color === c) { pick(nextColor()); tip.bob = 1; } }, 1350);
   } else note('填满了。');
@@ -580,7 +579,7 @@ addEventListener('keydown', (e) => {
   if (e.key === 'ArrowRight' || e.key === ']') { pick(nextColor(1)); dip(); } else if (e.key === 'ArrowLeft' || e.key === '[') { pick(nextColor(-1)); dip(); } else if (e.key === 'h') hint(); else if (e.key === 'm') $('mute').click(); else if (e.key === '=' || e.key === '+') zoomStep(1.5); else if (e.key === '-') zoomStep(1 / 1.5);
 });
 
-// ---------- 换照片 ----------
+// ---------- 下一张 ----------
 
 let chosen = null; // 选中的照片 data URL；'example' 表示示例
 const opts = ['colors', 'regions', 'drift'];
@@ -647,7 +646,7 @@ $('start').onclick = () => {
 
 const start = (o) => begin(o).catch((e) => {
   console.error(e);
-  loading('没能打开这张照片。点“换照片”再试一次');
+  loading('没能打开这张照片。点“下一张”再试一次');
 });
 
 // ---------- 开始 ----------

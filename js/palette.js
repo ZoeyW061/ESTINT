@@ -50,8 +50,8 @@ function blob(r, rand, wobble = 0.1, n = 26) {
 const SMEAR = 'M-52 -8C-46 -30 -18 -26 2 -31C24 -36 50 -30 54 -12C57 2 44 6 47 16C50 28 26 33 6 28C-8 25 -16 34 -32 28C-46 22 -40 12 -52 8C-58 4 -54 0 -52 -8Z';
 
 export class Palette {
-  constructor(host, { palette, names, totals }, onPick) {
-    Object.assign(this, { host, palette, names, totals, onPick });
+  constructor(host, { palette, totals }, onPick) {
+    Object.assign(this, { host, palette, totals, onPick });
     this.left = totals.slice();
     this.current = 0;
   }
@@ -138,7 +138,7 @@ export class Palette {
     // 颜料越用越少，但留足写数字的地方；用完就空了
     paint.style.transform = `scale(${n ? (0.66 + 0.34 * Math.sqrt(f)).toFixed(3) : 0})`;
     g.classList.toggle('empty', n === 0);
-    g.setAttribute('aria-label', n ? `${i + 1} 号 ${this.names[i]}，还剩 ${n} 格` : `${i + 1} 号 ${this.names[i]}，已用完`);
+    g.setAttribute('aria-label', n ? `${i + 1} 号，还剩 ${n} 格` : `${i + 1} 号，已用完`);
   }
 
   select(i) {
@@ -151,7 +151,7 @@ export class Palette {
     if (!this.wells) return;
     const i = this.current, n = this.left[i];
     this.smear.style.fill = css(this.palette[i]);
-    this.nameText.textContent = `${i + 1} ${this.names[i]}`;
+    this.nameText.textContent = `${i + 1} 号`;
     this.leftText.textContent = n ? `还剩 ${n} 格` : '用完了';
   }
 

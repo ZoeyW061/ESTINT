@@ -13,7 +13,7 @@
 - 找不到时点“提示”，水波会圈出一格。提示不限次数。
 - 滚轮或双指缩放，拖动平移。键盘 `←` `→` 换颜色，`H` 提示，`M` 静音。
 - 画完可以重看整个过程，也可以把填色画或照片存成图片。
-- “换照片”可以用自己的照片出题，并调整颜料数（10–20）、格子数和偏移程度。照片只在浏览器里处理，不会上传。
+- “下一张”可以用自己的照片出题，并调整颜料数（10–20）、格子数和偏移程度。照片只在浏览器里处理，不会上传。
 - 进度自动存在浏览器里，关掉网页再回来可以接着画。
 
 ## 为什么看不出画的是什么
@@ -57,7 +57,7 @@ node tools/bake.mjs /tmp/photo.ppm assets/example.json '{"seed":8,"drift":0.5}'
 | `js/painter.js` | 画笔笔触、纸纹、照片浮现 |
 | `js/palette.js` | 调色盘 |
 | `js/sound.js` | 刷子声和拇指琴声，都是现场合成的 |
-| `js/colors.js` | 给颜料取传统色名 |
+| `js/colors.js` | 颜色小工具 |
 | `js/main.js` | 游戏流程、镜头、手势、存档 |
 
 字体是[站酷快乐体](https://github.com/googlefonts/zcool-kuaile)和[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)的子集，都使用 SIL Open Font License 1.1，许可证在 `assets/fonts/`。

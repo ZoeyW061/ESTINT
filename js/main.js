@@ -1,21 +1,22 @@
-import { pack, unpack, buildPuzzle, describe, DEFAULTS } from './segment.js';
 import { Stroke, Reveal, makePaths, SCALE } from './painter.js';
 import { Palette } from './palette.js';
 import { css } from './colors.js';
 import { sound } from './sound.js';
+import { askWorker, loadImage } from './engine.js';
+import { drawOne, photoURL } from './library.js';
+import { openVault } from './vault.js';
 
 const $ = (id) => document.getElementById(id);
 const body = document.body, view = $('view'), canvas = $('canvas'), ctx = canvas.getContext('2d');
-const brush = $('brush'), brushTip = brush.querySelector('.tip'), sheet = $('sheet'), setup = $('setup');
+const brush = $('brush'), brushTip = brush.querySelector('.tip'), sheet = $('sheet'), leave = $('leave');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const EXAMPLE = { photo: 'assets/example.jpg', puzzle: 'assets/example.json' };
 const STORE = 'paint-to-reveal';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
 
 // 整局游戏的状态
 export const game = {
-  puzzle: null, paths: null, photo: null, source: 'example', packed: null,
+  puzzle: null, paths: null, photo: null, pid: null, packed: null,
   filled: new Set(), order: [], left: [], color: 0, phase: 'loading', // loading | play | reveal | done
   strokes: [], paint: document.createElement('canvas'),
 };
@@ -28,46 +29,9 @@ const store = {
   read() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } },
   write(patch) { try { localStorage.setItem(STORE, JSON.stringify({ ...this.read(), ...patch })); return true; } catch { return false; } },
 };
-const saveProgress = () => store.write({ order: game.order, color: game.color, id: game.puzzle.id });
+const saveProgress = () => store.write({ order: game.order, color: game.color });
 
 // ---------- 出题 ----------
-
-const STEPS = { 颜色: '正在看照片', 归色: '正在调颜料', 分块: '正在分格子', 描线: '正在描线稿' };
-
-function askWorker(msg) {
-  return new Promise((resolve, reject) => {
-    // 有的环境不让开 Worker，那就在页面里直接算，只是会顿一下
-    const here = () => setTimeout(() => {
-      try { resolve(msg.packed ? describe(unpack(msg.packed)) : buildPuzzle(msg.image, msg.options)); } catch (e) { reject(e); }
-    }, 60);
-    let w;
-    try { w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch { return here(); }
-    w.onmessage = ({ data }) => {
-      if (data.step) return loading(STEPS[data.step]);
-      w.terminate();
-      if (data.error) reject(new Error(data.error)); else resolve(data.puzzle);
-    };
-    w.onerror = (e) => { e.preventDefault(); w.terminate(); here(); };
-    w.postMessage(msg);
-  });
-}
-
-const loadImage = (src) => new Promise((ok, no) => {
-  const im = new Image();
-  im.onload = () => ok(im);
-  im.onerror = () => no(new Error('image'));
-  im.src = src;
-});
-
-function toCanvas(im, longSide) {
-  const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height, k = Math.min(1, longSide / Math.max(w, h));
-  const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(w * k)), height: Math.max(1, Math.round(h * k)) });
-  const g = c.getContext('2d', { willReadFrequently: true });
-  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-  g.imageSmoothingQuality = 'high';
-  g.drawImage(im, 0, 0, c.width, c.height);
-  return c;
-}
 
 function loading(text) {
   const l = $('loading');
@@ -77,39 +41,26 @@ function loading(text) {
   }
 }
 
-// source: 'example' 或照片的 data URL；packed: 已经算好的题
-async function begin({ source, packed, options, order = [], color = 0, id }) {
+// pid: 照片库里的编号；packed: 算好的填色题；其余是上次的进度
+async function begin({ pid, packed, order = [], color = 0 }) {
   const mine = ++round;
   setPhase('loading');
   body.classList.remove('done', 'busy');
-  game.strokes = []; ripple = wiggle = null; photoAmount = 0;
-  $('count').textContent = '';
+  game.strokes = []; ripple = wiggle = null; photoAmount = 0; reveal = null;
+  $('count').textContent = ''; $('flip').textContent = '看填色画';
   loading('正在描线稿');
-  const isExample = source === 'example';
-  const photoReady = loadImage(isExample ? EXAMPLE.photo : source);
-  photoReady.catch(() => {});
-  let puzzle;
-  if (packed) puzzle = await askWorker({ packed });
-  else if (isExample && !options) puzzle = await askWorker({ packed: await (await fetch(EXAMPLE.puzzle)).json() });
-  else {
-    const c = toCanvas(await photoReady, 960);
-    const image = c.getContext('2d').getImageData(0, 0, c.width, c.height);
-    puzzle = await askWorker({ image: { data: image.data, width: c.width, height: c.height }, options });
-  }
+  const puzzle = await askWorker({ packed });
   if (mine !== round) return;
-  if (id && id !== puzzle.id) order = []; // 示例更新过，旧进度对不上新格子
-  const custom = !isExample || !!options || !!packed;
-  Object.assign(game, { puzzle, source, packed: custom ? packed || pack(puzzle) : null, paths: makePaths(puzzle) });
+  Object.assign(game, { puzzle, pid, packed, photo: null, fetching: null, paths: makePaths(puzzle) });
   game.allLines = new Path2D();
   game.paths.lines.forEach((p) => game.allLines.addPath(p));
-  photoReady.then((im) => { if (mine === round) game.photo = im; });
   game.paint.width = puzzle.width * SCALE; game.paint.height = puzzle.height * SCALE;
 
   const totals = puzzle.palette.map(() => 0);
   puzzle.regions.forEach((r) => totals[r.color]++);
   game.left = totals.slice();
   game.filled = new Set(); game.order = [];
-  palette = new Palette($('palette'), { palette: puzzle.palette, totals }, (i) => { pick(i); dip(); });
+  palette = new Palette($('palette'), { palette: puzzle.palette, totals }, (i) => { pick(i); dip(); }, openVault);
   document.fonts?.load('20px WenKai', '0123456789').then(() => (dirty = true), () => {});
 
   layout(true);
@@ -124,17 +75,33 @@ async function begin({ source, packed, options, order = [], color = 0, id }) {
     intro = calm.matches ? 1 : 0;
     game.introAt = performance.now();
   }
-  if (!packed || !order.length) {
-    const ok = store.write({ source, packed: game.packed, order: game.order, color: game.color, id: puzzle.id });
-    if (!ok) store.write({ source: 'example', packed: null, order: [], color: 0 });
-  }
+  if (!valid.length) store.write({ pid, packed, order: [], color: game.color });
   if (game.filled.size === puzzle.regions.length) {
-    setPhase('done'); body.classList.add('done'); photoAmount = 1; layout(true);
-    await photoReady;
+    setPhase('done'); body.classList.add('done'); layout(true);
+    photoAmount = await needPhoto() ? 1 : 0;
+    if (mine !== round) return;
+    $('flip').textContent = photoAmount ? '看填色画' : '看照片';
   } else {
     setPhase('play');
   }
   dirty = true;
+}
+
+// 照片到快填完才去取，免得提前露馅
+function needPhoto() {
+  if (game.photo) return Promise.resolve(true);
+  const mine = round, src = photoURL(game.pid);
+  return (game.fetching ||= (async () => {
+    for (let i = 0; i < 3; i++) {
+      try {
+        const im = await loadImage(src);
+        if (mine === round) game.photo = im;
+        return mine === round;
+      } catch { await wait(700); }
+    }
+    if (mine === round) game.fetching = null;
+    return false;
+  })());
 }
 
 // 不播动画，直接恢复之前画过的
@@ -319,7 +286,7 @@ const hand = { x: 0, y: 0, inside: false, mouse: false }, tip = { x: 0, y: 0, on
 function moveBrush() {
   const s = tip.stroke && game.strokes.includes(tip.stroke) ? tip.stroke : null;
   if (!s) tip.stroke = null;
-  const show = !!s || (hand.mouse && hand.inside && !setup.open && (game.phase === 'play' || game.phase === 'loading'));
+  const show = !!s || (hand.mouse && hand.inside && !document.querySelector('dialog[open]') && (game.phase === 'play' || game.phase === 'loading'));
   if (show !== tip.on) { tip.on = show; brush.classList.toggle('on', show); if (show && !s) { tip.x = hand.x; tip.y = hand.y; } }
   if (!show) return;
   let tx = hand.x, ty = hand.y;
@@ -398,6 +365,7 @@ function fill(r, from) {
   sound.brush(s.duration, s.length / (Math.sqrt(r.area) * 1.4));
   saveProgress();
   count();
+  if (puzzle.regions.length - game.filled.size <= 8) needPhoto();
   if (left) return;
   // 这个颜色找全了：颜料坑空掉，顺手蘸下一个
   setTimeout(() => sound.empty(), 650);
@@ -447,8 +415,12 @@ async function finale() {
   glideTo({ s: cam.fit, x: 0, y: 0 }, 900);
   await wait(900);
   if (mine !== round) return;
-  for (let i = 0; i < 100 && !game.photo; i++) await wait(100);
+  const ok = await needPhoto();
   if (mine !== round) return;
+  if (!ok) { // 没网，或者照片被撤回了：至少填色画还在
+    setPhase('done'); body.classList.remove('busy'); $('flip').textContent = '看照片';
+    return;
+  }
   reveal = new Reveal(W, H, [last.x, last.y]);
   sound.finale();
   if (!(await animatePhoto(1, 5600))) return;
@@ -476,15 +448,16 @@ async function replay() {
   }
   await wait(1000);
   if (mine !== round) return;
-  if (!(await animatePhoto(1, 3200))) return;
+  if (await needPhoto()) { if (!(await animatePhoto(1, 3200))) return; }
   setPhase('done'); body.classList.remove('busy');
-  $('flip').textContent = '看填色画';
+  $('flip').textContent = photoAmount ? '看填色画' : '看照片';
 }
 
 async function flip() {
   if (game.phase !== 'done') return;
   const toPaint = photoAmount >= 1;
   body.classList.add('busy');
+  if (!toPaint && !(await needPhoto())) { body.classList.remove('busy'); return; }
   if (!reveal) { const { width: W, height: H } = game.puzzle; reveal = new Reveal(W, H, [W / 2, H / 2]); }
   await animatePhoto(toPaint ? 0 : 1, 1100);
   body.classList.remove('busy');
@@ -492,12 +465,12 @@ async function flip() {
 }
 
 function save() {
-  const showing = photoAmount >= 1 ? game.photo : game.paint;
+  const isPhoto = photoAmount >= 1 && game.photo, showing = isPhoto ? game.photo : game.paint;
   const w = showing.naturalWidth || showing.width, h = showing.naturalHeight || showing.height;
   const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
   c.getContext('2d').drawImage(showing, 0, 0);
   c.toBlob((b) => {
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: photoAmount >= 1 ? '照片.png' : '填色画.png' });
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(b), download: isPhoto ? '照片.png' : '填色画.png' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }, 'image/png');
@@ -566,78 +539,35 @@ const setMute = (v) => { sound.muted = v; $('mute').setAttribute('aria-pressed',
 $('mute').onclick = () => { setMute(!sound.muted); store.write({ muted: sound.muted }); };
 
 addEventListener('keydown', (e) => {
-  if (setup.open || e.metaKey || e.ctrlKey || e.altKey || !game.puzzle) return;
+  if (document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey || !game.puzzle) return;
   if (e.key === 'ArrowRight' || e.key === ']') { pick(nextColor(1)); dip(); } else if (e.key === 'ArrowLeft' || e.key === '[') { pick(nextColor(-1)); dip(); } else if (e.key === 'h') hint(); else if (e.key === 'm') $('mute').click(); else if (e.key === '=' || e.key === '+') zoomStep(1.5); else if (e.key === '-') zoomStep(1 / 1.5);
 });
 
 // ---------- 下一张 ----------
 
-let chosen = null; // 选中的照片 data URL；'example' 表示示例
-const opts = ['colors', 'regions'];
-function showOpts() {
-  for (const k of opts) {
-    const v = +$(`o-${k}`).value;
-    $(`o-${k}`).parentElement.querySelector('output').textContent = k === 'colors' ? `最多 ${v} 种` : `最多 ${v} 格`;
-  }
-}
-opts.forEach((k) => { $(`o-${k}`).oninput = showOpts; });
-
-function choose(src) {
-  chosen = src;
-  const t = $('thumb');
-  t.hidden = src === 'example' || src === game.source;
-  if (!t.hidden) t.src = src;
-  $('drop-text').textContent = src === 'example' ? '示例照片' : '现在这张照片';
-  $('drop-sub').textContent = '点这里或拖进来，换成别的';
-  $('example').hidden = src === 'example';
-  $('start').disabled = false;
-}
-
-function openSetup() {
-  choose(game.source);
-  $('file').value = '';
-  $('o-colors').value = DEFAULTS.colors; $('o-regions').value = DEFAULTS.regions;
-  showOpts();
-  const busy = game.phase === 'play' && game.filled.size;
-  $('setup-warn').textContent = busy ? '开始新的一张后，现在这张的进度会清掉。' : '';
-  $('cancel').textContent = busy ? '接着画现在这张' : '取消';
-  setup.showModal();
-}
-$('change').onclick = openSetup;
-$('again').onclick = openSetup;
-$('cancel').onclick = () => setup.close();
-$('example').onclick = () => choose('example');
-
-async function takeFile(f) {
-  if (!f) return;
+// 从照片库里随机抽一张
+async function draw() {
+  const mine = ++round, { seen = [], pid = null } = store.read();
+  setPhase('loading'); loading('正在抽一张');
   try {
-    const url = URL.createObjectURL(f), im = await loadImage(url);
-    choose(toCanvas(im, 1280).toDataURL('image/jpeg', 0.86));
-    URL.revokeObjectURL(url);
-  } catch {
-    chosen = null; $('start').disabled = true; $('thumb').hidden = true;
-    $('drop-text').textContent = '这个文件打不开';
-    $('drop-sub').textContent = '换一张 JPG 或 PNG 试试';
+    const got = await drawOne(seen, pid);
+    if (mine !== round) return;
+    store.write({ seen: got.again ? [got.id] : [...seen, got.id] });
+    await begin({ pid: got.id, packed: got.packed });
+  } catch (e) {
+    console.error(e);
+    if (game.phase === 'loading') loading('没能打开这一张。点“下一张”再试一次');
   }
 }
-$('file').onchange = (e) => takeFile(e.target.files[0]);
-const drop = $('drop');
-['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
-['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-drop.addEventListener('drop', (e) => takeFile(e.dataTransfer.files[0]));
 
-$('start').onclick = () => {
-  const o = { colors: +$('o-colors').value, regions: +$('o-regions').value };
-  const plain = chosen === 'example' && o.colors === DEFAULTS.colors && o.regions === DEFAULTS.regions;
-  setup.close();
-  game.photo = null;
-  start({ source: chosen, options: plain ? undefined : { ...o, seed: 1 + Math.floor(Math.random() * 9999) } });
-};
-
-const start = (o) => begin(o).catch((e) => {
-  console.error(e);
-  loading('没能打开这张照片。点“下一张”再试一次');
-});
+function next() {
+  if (game.phase === 'loading' && !$('loading').textContent.includes('没能')) return;
+  if (game.phase === 'play' && game.filled.size) leave.showModal(); else draw();
+}
+$('change').onclick = next;
+$('again').onclick = next;
+$('leave-go').onclick = () => { leave.close(); draw(); };
+$('leave-stay').onclick = () => leave.close();
 
 // ---------- 开始 ----------
 
@@ -647,4 +577,4 @@ requestAnimationFrame(tick);
 
 const saved = store.read();
 setMute(!!saved.muted);
-start(saved.source ? { source: saved.source, packed: saved.packed || undefined, order: saved.order || [], color: saved.color || 0, id: saved.id } : { source: 'example' });
+if (saved.pid && saved.packed) begin(saved).catch(draw); else draw();

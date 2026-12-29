@@ -13,7 +13,7 @@
 - 找不到时点“提示”，水波会圈出一格。提示不限次数。
 - 滚轮或双指缩放，拖动平移。键盘 `←` `→` 换颜色，`H` 提示，`M` 静音。
 - 画完可以重看整个过程，也可以把填色画或照片存成图片。
-- “下一张”可以用自己的照片出题，并调整颜料数（10–20）和格子数（最多 150）。照片只在浏览器里处理，不会上传。
+- “下一张”从照片库里随机抽，画过的不会重复，直到全部画完一轮。
 - 进度自动存在浏览器里，关掉网页再回来可以接着画。
 
 ## 照片怎么变成格子
@@ -36,17 +36,21 @@ python3 -m http.server 8000
 
 然后打开 http://localhost:8000 。直接双击 `index.html` 不行，浏览器不允许这样加载模块。
 
-## 换掉示例照片
+## 照片库
 
-示例是预先算好的，所以打开就能画。要换成别的照片：
+照片都在 `photos/` 里，每张两个文件：`编号.jpg` 是照片，`编号.json` 是算好的填色题。`index.json` 列出所有编号，网页从里面随机抽。
+
+平时用网页里带密码的上传窗口放照片。照片在自己的设备上缩小、去掉拍摄信息、分好格子，再提交到这个仓库，一两分钟后网页自动更新。上传要用只对这个仓库有写权限的 GitHub 令牌，令牌只存在上传者的设备上。
+
+也可以在电脑上手动放：
 
 ```sh
-# 先把新照片存成 assets/example.jpg
-magick assets/example.jpg -resize 960x960 -depth 8 /tmp/photo.ppm
-node tools/bake.mjs /tmp/photo.ppm assets/example.json
+magick 照片.jpg -auto-orient -strip -resize 1600x1600 photos/abc123.jpg
+magick photos/abc123.jpg -resize 960x960 -depth 8 /tmp/photo.ppm
+node tools/bake.mjs /tmp/photo.ppm photos/abc123.json
 ```
 
-想换一种配色，可以在命令最后加上 `'{"seed":2}'`。
+然后把 `abc123` 加进 `photos/index.json`。编号用小写的 0–9 和 a–f。想换一种配色，可以在最后一条命令后面加上 `'{"seed":2}'`。
 
 ## 文件
 
@@ -57,6 +61,9 @@ node tools/bake.mjs /tmp/photo.ppm assets/example.json
 | `js/palette.js` | 调色盘 |
 | `js/sound.js` | 刷子声和拇指琴声，都是现场合成的 |
 | `js/colors.js` | 颜色小工具 |
+| `js/library.js` | 照片库：随机抽题、提交新照片 |
+| `js/vault.js` | 带密码的上传窗口 |
+| `js/engine.js` | 出题用的小工具 |
 | `js/main.js` | 游戏流程、镜头、手势、存档 |
 
 字体是[站酷快乐体](https://github.com/googlefonts/zcool-kuaile)和[霞鹜文楷](https://github.com/lxgw/LxgwWenKai)的子集，都使用 SIL Open Font License 1.1，许可证在 `assets/fonts/`。

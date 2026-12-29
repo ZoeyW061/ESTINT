@@ -1,7 +1,5 @@
-// 把示例照片预先算成一道题，这样打开网页就能画，而且每个人看到的都一样。
-// 用法：
-//   magick assets/example.jpg -resize 960x960 -depth 8 /tmp/photo.ppm
-//   node tools/bake.mjs /tmp/photo.ppm assets/example.json
+// 在电脑上把一张照片算成一道题，放进照片库。用法见 README 的“照片库”。
+//   node tools/bake.mjs /tmp/photo.ppm photos/abc123.json
 import fs from 'node:fs';
 import { buildPuzzle, pack } from '../js/segment.js';
 

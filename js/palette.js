@@ -50,8 +50,8 @@ function blob(r, rand, wobble = 0.1, n = 26) {
 const SMEAR = 'M-52 -8C-46 -30 -18 -26 2 -31C24 -36 50 -30 54 -12C57 2 44 6 47 16C50 28 26 33 6 28C-8 25 -16 34 -32 28C-46 22 -40 12 -52 8C-58 4 -54 0 -52 -8Z';
 
 export class Palette {
-  constructor(host, { palette, totals }, onPick) {
-    Object.assign(this, { host, palette, totals, onPick });
+  constructor(host, { palette, totals }, onPick, onHold) {
+    Object.assign(this, { host, palette, totals, onPick, onHold });
     this.left = totals.slice();
     this.current = 0;
   }
@@ -76,6 +76,8 @@ export class Palette {
       el('g', { 'clip-path': 'url(#board)', fill: 'none', stroke: '#b8935a', 'stroke-opacity': 0.28, 'stroke-width': 1.2 }, ...S.grain.flatMap((d, i) => [el('path', { d }), el('path', { d, transform: `translate(0 ${9 + i * 3})`, 'stroke-opacity': 0.16 })])),
       el('path', { d: cut, fill: 'none', stroke: '#fff3d6', 'stroke-width': 3, 'stroke-opacity': 0.55, transform: `translate(${W * 0.004} ${H * 0.003})` }));
     svg.append(board, el('ellipse', { cx: hx, cy: hy, rx: rx + 1, ry: ry + 1, transform: `rotate(${rot} ${hx} ${hy})`, fill: 'none', stroke: '#a47f49', 'stroke-width': 2, 'stroke-opacity': 0.7 }));
+
+    svg.append(this.thumbHole(hx, hy, Math.max(rx, 24), Math.max(ry, 24), rot));
 
     // 中间的调色区：当前蘸着的颜色
     const [mx, my, ms] = S.mix;
@@ -128,6 +130,18 @@ export class Palette {
     this.host.replaceChildren(svg);
     this.left.forEach((_, i) => this.update(i));
     this.select(this.current);
+  }
+
+  // 长按拇指孔
+  thumbHole(cx, cy, rx, ry, rot) {
+    const e = el('ellipse', { cx, cy, rx, ry, transform: `rotate(${rot} ${cx} ${cy})`, fill: 'transparent', class: 'thumb-hole' });
+    let timer = 0, x = 0, y = 0;
+    const off = () => clearTimeout(timer);
+    e.addEventListener('pointerdown', (ev) => { x = ev.clientX; y = ev.clientY; off(); timer = setTimeout(() => this.onHold?.(), 900); });
+    e.addEventListener('pointermove', (ev) => { if (Math.hypot(ev.clientX - x, ev.clientY - y) > 14) off(); });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) e.addEventListener(t, off);
+    e.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    return e;
   }
 
   setLeft(i, n) { this.left[i] = n; this.update(i); if (i === this.current) this.caption(); }

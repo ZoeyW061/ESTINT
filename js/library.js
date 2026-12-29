@@ -5,8 +5,11 @@
 // 网页随机抽题时只读前两样，照片到快填完才取。
 // 往里放照片要用 GitHub 令牌，令牌只存在上传者自己的设备上。
 
-const REPO = 'ZoeyW061/paint-to-reveal', BRANCH = 'main';
-const KEY = 'paint-to-reveal-token';
+// 网址是 zoeyw061.github.io/仓库名/，直接从里面认，仓库再改名也不用动代码
+const folder = location.hostname.endsWith('.github.io') && location.pathname.split('/')[1];
+export const REPO_NAME = folder || 'ESTINT';
+const REPO = `ZoeyW061/${REPO_NAME}`, BRANCH = 'main';
+const KEY = 'paint-to-reveal-token'; // 旧名字，改了的话已经存好的令牌就找不到了
 
 export const photoURL = (id) => `photos/${id}.jpg`;
 
@@ -33,7 +36,7 @@ export const token = {
 };
 
 // 令牌页面的大部分选项可以预先填好，只有“选哪个仓库”必须自己点
-export const TOKEN_PAGE = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({ name: 'paint-to-reveal photos', description: '往填色游戏里放照片', target_name: REPO.split('/')[0], expires_in: '366', contents: 'write' })}`;
+export const TOKEN_PAGE = `https://github.com/settings/personal-access-tokens/new?${new URLSearchParams({ name: `${REPO_NAME} photos`, description: 'Add photos to the coloring game', target_name: REPO.split('/')[0], expires_in: '366', contents: 'write' })}`;
 
 async function api(method, path, body) {
   for (let turn = 0; ; turn++) {
@@ -69,6 +72,7 @@ export async function putFile(blob) {
 
 // 一次提交，改好照片和编号表。add: [{id, photo, puzzle}]（后两个是 putFile 的结果），remove: [id]
 export async function commit({ add = [], remove = [] }) {
+  const count = add.length || remove.length;
   for (let turn = 0; ; turn++) {
     const head = (await api('GET', `ref/heads/${BRANCH}`)).object.sha;
     const base = (await api('GET', `commits/${head}`)).tree.sha;
@@ -83,7 +87,7 @@ export async function commit({ add = [], remove = [] }) {
       ...remove.flatMap((id) => [`photos/${id}.jpg`, `photos/${id}.json`]).filter((p) => files.has(p)).map((p) => entry(p, { sha: null })),
       entry('photos/index.json', { content: `${JSON.stringify(ids)}\n` }),
     ] });
-    const made = await api('POST', 'commits', { message: add.length ? `放进 ${add.length} 张照片` : `撤回 ${remove.length} 张照片`, tree: tree.sha, parents: [head] });
+    const made = await api('POST', 'commits', { message: `${add.length ? 'Add' : 'Remove'} ${count} photo${count > 1 ? 's' : ''}`, tree: tree.sha, parents: [head] });
     try {
       await api('PATCH', `refs/heads/${BRANCH}`, { sha: made.sha });
       return ids.length;

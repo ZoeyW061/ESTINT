@@ -1,5 +1,8 @@
-// 在电脑上把一张照片算成一道题，放进照片库。用法见 README 的“照片库”。
+// 在电脑上把一张照片算成一道题，手动放进照片库（平时用网页里的上传窗口就行）：
+//   magick 照片.jpg -auto-orient -strip -resize 1600x1600 photos/abc123.jpg
+//   magick photos/abc123.jpg -resize 960x960 -depth 8 /tmp/photo.ppm
 //   node tools/bake.mjs /tmp/photo.ppm photos/abc123.json
+// 然后把 abc123 加进 photos/index.json。编号只用 0-9 和 a-f。
 import fs from 'node:fs';
 import { buildPuzzle, pack } from '../js/segment.js';
 

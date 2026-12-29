@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const body = document.body, view = $('view'), canvas = $('canvas'), ctx = canvas.getContext('2d');
 const brush = $('brush'), brushTip = brush.querySelector('.tip'), sheet = $('sheet'), leave = $('leave');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const STORE = 'paint-to-reveal';
+const STORE = 'paint-to-reveal'; // 旧名字，改了的话画到一半的进度就没了
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2);
 

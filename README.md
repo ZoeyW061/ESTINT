@@ -1,3 +1,3 @@
-# PAINT-TO-REVEAL-FOR-ESTI
+# ESTINT
 
 只是一个按数字填色的网页小游戏。

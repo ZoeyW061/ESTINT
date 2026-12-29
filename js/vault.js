@@ -3,7 +3,7 @@
 // 它只存在上传者自己的设备上，没有它，就算猜对密码也放不进照片。
 import { pack, DEFAULTS } from './segment.js';
 import { askWorker, loadImage, toCanvas } from './engine.js';
-import { badToken, checkToken, commit, putFile, token, TOKEN_PAGE } from './library.js';
+import { badToken, checkToken, commit, putFile, REPO_NAME, token, TOKEN_PAGE } from './library.js';
 
 const $ = (id) => document.getElementById(id);
 const vault = $('vault'), gate = $('gate'), pass = $('pass'), shelf = $('shelf'), keys = $('keys'), dots = $('dots'), msg = $('gate-msg'), queue = $('queue');
@@ -69,6 +69,7 @@ function show(which) {
 // ---------- 令牌（每台设备只要贴一次）----------
 
 $('token-page').href = TOKEN_PAGE;
+$('repo-name').textContent = REPO_NAME;
 $('token-form').onsubmit = async (e) => {
   e.preventDefault();
   const value = $('token').value.trim(), btn = $('token-ok');
@@ -77,7 +78,7 @@ $('token-form').onsubmit = async (e) => {
   token.now = value;
   try { await checkToken(); token.set(value); show('shelf'); run(); } catch (err) {
     token.now = null;
-    $('token-msg').textContent = badToken(err) ? '这个令牌不能往仓库里写。检查一下有没有选中 paint-to-reveal' : '连不上 GitHub，过一会儿再试';
+    $('token-msg').textContent = badToken(err) ? `这个令牌不能往仓库里写。检查一下有没有选中 ${REPO_NAME}` : '连不上 GitHub，过一会儿再试';
   }
   btn.disabled = false; btn.textContent = '存在这台设备上';
 };

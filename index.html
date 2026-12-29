@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>填完才知道</title>
+<meta name="description" content="按数字填色的小游戏。每一格都填满之后，才知道画的是哪张照片。">
+<meta property="og:title" content="填完才知道">
+<meta property="og:description" content="按数字填色。每一格都填满之后，才知道画的是哪张照片。">
+<meta property="og:image" content="https://zoeyw061.github.io/paint-to-reveal/docs/play.jpg">
+<meta name="theme-color" content="#4f7d6d">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/fonts/kuaile.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main id="table">
+  <nav class="tools" aria-label="工具">
+    <button id="hint" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5C8.6 8 6 11 6 14.4a6 6 0 0 0 12 0C18 11 15.4 8 12 3.5Z"/><path d="M9 14.6a3 3 0 0 0 2.6 3"/></svg><span>提示</span></button>
+    <button id="mute" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.6v4.8h3.4L12 18.4V5.6L7.4 9.6Z"/><path class="wave" d="M15 9.2a4 4 0 0 1 0 5.6M17.6 6.8a7.4 7.4 0 0 1 0 10.4"/></svg><span>声音</span></button>
+    <button id="change" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.6"/><path d="m4 16 4.6-4.6 3.6 3.6 2.6-2.6 5 4.6"/><circle cx="15.6" cy="9.2" r="1.3"/></svg><span>换照片</span></button>
+  </nav>
+
+  <section id="sheet" aria-label="画纸">
+    <h1 class="tape">填完才知道</h1>
+    <div id="view">
+      <canvas id="canvas" aria-label="填色画。选好颜料后，点画上同号的格子。"></canvas>
+      <div id="loading"><span>正在描线稿</span></div>
+    </div>
+    <footer>
+      <p id="note" role="status" aria-live="polite"></p>
+      <div class="zoom" role="group" aria-label="缩放">
+        <button id="zoom-out" type="button" aria-label="缩小">−</button>
+        <button id="zoom-in" type="button" aria-label="放大">+</button>
+      </div>
+      <div class="after">
+        <button id="flip" type="button">看填色画</button>
+        <button id="replay" type="button">重看过程</button>
+        <button id="save" type="button">存成图片</button>
+        <button id="again" type="button">再画一张</button>
+      </div>
+    </footer>
+  </section>
+
+  <aside id="palette" aria-label="颜料"></aside>
+</main>
+
+<div id="brush" aria-hidden="true">
+  <svg viewBox="0 0 60 190" width="60" height="190">
+    <path d="M23 70 25.500 176C26 186 34 186 34.500 176L37 70Z" fill="#3f6f86"/>
+    <path d="M26 70 27.600 176C28 182 29.600 183 30 183L30 70Z" fill="#fff" opacity=".22"/>
+    <path d="M22.500 46H37.500L38 74H22Z" fill="#cfd4d6"/>
+    <path d="M22.500 46H28L27.500 74H22Z" fill="#fff" opacity=".6"/>
+    <path d="M22.300 53H37.700M22.200 66H37.800" stroke="#8b9498" stroke-width="1.200"/>
+    <path d="M23 47C17 32 21 16 30 1C39 16 43 32 37 47Z" fill="#8a6248"/>
+    <path class="tip" d="M19.800 32C19.800 20 24 10 30 1C36 10 40.200 20 40.200 32C36 28 33 35 30 31C27 28 23 35 19.800 32Z"/>
+  </svg>
+</div>
+
+<dialog id="setup" aria-labelledby="setup-title">
+  <form method="dialog">
+    <h2 id="setup-title">换一张照片来画</h2>
+    <label class="drop" id="drop">
+      <input id="file" type="file" accept="image/*">
+      <img id="thumb" alt="" hidden>
+      <span><b id="drop-text"></b><span id="drop-sub"></span></span>
+    </label>
+    <p class="fine">照片只在你的浏览器里处理，不会上传。</p>
+    <label class="row"><span>颜料</span><input id="o-colors" type="range" min="10" max="20" step="1"><output for="o-colors"></output></label>
+    <label class="row"><span>格子</span><input id="o-regions" type="range" min="80" max="360" step="20"><output for="o-regions"></output></label>
+    <label class="row"><span>偏移</span><input id="o-drift" type="range" min="0.1" max="0.9" step="0.1"><output for="o-drift"></output></label>
+    <p class="fine" id="setup-warn"></p>
+    <div class="acts">
+      <button id="start" type="button" class="go" autofocus>开始画</button>
+      <button id="example" type="button">用示例照片</button>
+      <button id="cancel" type="button">继续现在这张</button>
+    </div>
+  </form>
+</dialog>
+
+<noscript>这个小游戏需要打开 JavaScript。</noscript>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-import { pack, DEFAULTS } from './segment.js';
+import { pack, unpack, buildPuzzle, describe, DEFAULTS } from './segment.js';
 import { Stroke, Reveal, makePaths, SCALE } from './painter.js';
 import { Palette } from './palette.js';
 import { namePalette, css } from './colors.js';
@@ -32,15 +32,22 @@ const saveProgress = () => store.write({ order: game.order, color: game.color, i
 
 // ---------- 出题 ----------
 
+const STEPS = { 颜色: '正在看照片', 偏移: '正在把线条弄歪', 归色: '正在调颜料', 分块: '正在分格子', 描线: '正在描线稿' };
+
 function askWorker(msg) {
   return new Promise((resolve, reject) => {
-    const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+    // 有的环境不让开 Worker，那就在页面里直接算，只是会顿一下
+    const here = () => setTimeout(() => {
+      try { resolve(msg.packed ? describe(unpack(msg.packed)) : buildPuzzle(msg.image, msg.options)); } catch (e) { reject(e); }
+    }, 60);
+    let w;
+    try { w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); } catch { return here(); }
     w.onmessage = ({ data }) => {
-      if (data.step) return loading({ 颜色: '正在看照片', 偏移: '正在把线条弄歪', 归色: '正在调颜料', 分块: '正在分格子', 描线: '正在描线稿' }[data.step]);
+      if (data.step) return loading(STEPS[data.step]);
       w.terminate();
       if (data.error) reject(new Error(data.error)); else resolve(data.puzzle);
     };
-    w.onerror = (e) => { w.terminate(); reject(new Error(e.message || 'worker')); };
+    w.onerror = (e) => { e.preventDefault(); w.terminate(); here(); };
     w.postMessage(msg);
   });
 }

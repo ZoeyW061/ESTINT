@@ -78,7 +78,7 @@ function loading(text) {
 }
 
 // source: 'example' 或照片的 data URL；packed: 已经算好的题
-async function begin({ source, packed, options, order = [], color = 0 }) {
+async function begin({ source, packed, options, order = [], color = 0, id }) {
   const mine = ++round;
   setPhase('loading');
   body.classList.remove('done', 'busy');
@@ -97,6 +97,7 @@ async function begin({ source, packed, options, order = [], color = 0 }) {
     puzzle = await askWorker({ image: { data: image.data, width: c.width, height: c.height }, options });
   }
   if (mine !== round) return;
+  if (id && id !== puzzle.id) order = []; // 示例更新过，旧进度对不上新格子
   const custom = !isExample || !!options || !!packed;
   Object.assign(game, { puzzle, source, packed: custom ? packed || pack(puzzle) : null, paths: makePaths(puzzle) });
   game.allLines = new Path2D();
@@ -587,7 +588,7 @@ const driftWord = (v) => (v < 0.35 ? '有点像' : v < 0.65 ? '猜不出' : '完
 function showOpts() {
   for (const k of opts) {
     const v = +$(`o-${k}`).value;
-    $(`o-${k}`).parentElement.querySelector('output').textContent = k === 'colors' ? `${v} 种` : k === 'regions' ? `约 ${v} 格` : driftWord(v);
+    $(`o-${k}`).parentElement.querySelector('output').textContent = k === 'colors' ? `${v} 种` : k === 'regions' ? `最多 ${v} 格` : driftWord(v);
   }
 }
 opts.forEach((k) => { $(`o-${k}`).oninput = showOpts; });
@@ -606,7 +607,7 @@ function choose(src) {
 function openSetup() {
   choose(game.source);
   $('file').value = '';
-  $('o-colors').value = DEFAULTS.colors; $('o-regions').value = 200; $('o-drift').value = DEFAULTS.drift;
+  $('o-colors').value = DEFAULTS.colors; $('o-regions').value = DEFAULTS.regions; $('o-drift').value = DEFAULTS.drift;
   showOpts();
   const busy = game.phase === 'play' && game.filled.size;
   $('setup-warn').textContent = busy ? '开始新的一张后，现在这张的进度会清掉。' : '';
@@ -638,7 +639,7 @@ drop.addEventListener('drop', (e) => takeFile(e.dataTransfer.files[0]));
 
 $('start').onclick = () => {
   const o = { colors: +$('o-colors').value, regions: +$('o-regions').value, drift: +$('o-drift').value };
-  const plain = chosen === 'example' && o.colors === DEFAULTS.colors && o.regions === 200 && o.drift === DEFAULTS.drift;
+  const plain = chosen === 'example' && o.colors === DEFAULTS.colors && o.regions === DEFAULTS.regions && o.drift === DEFAULTS.drift;
   setup.close();
   game.photo = null;
   start({ source: chosen, options: plain ? undefined : { ...o, seed: 1 + Math.floor(Math.random() * 9999) } });
@@ -657,4 +658,4 @@ requestAnimationFrame(tick);
 
 const saved = store.read();
 setMute(!!saved.muted);
-start(saved.source ? { source: saved.source, packed: saved.packed || undefined, order: saved.order || [], color: saved.color || 0 } : { source: 'example' });
+start(saved.source ? { source: saved.source, packed: saved.packed || undefined, order: saved.order || [], color: saved.color || 0, id: saved.id } : { source: 'example' });

@@ -1,5 +1,5 @@
 // 所有声音都是现场合成的：刷子的沙沙声，和一点拇指琴。
-let ac, out, noise, muted = false, note = 5;
+let ac, out, noise, muted = false;
 const SCALE = [0, 2, 4, 7, 9];
 const hz = (i) => 261.63 * 2 ** (Math.floor(i / 5) + SCALE[((i % 5) + 5) % 5] / 12);
 
@@ -54,8 +54,6 @@ export const sound = {
     g.gain.linearRampToValueAtTime(0, t + len + 0.08);
     s.connect(f).connect(g).connect(out);
     s.start(t, Math.random()); s.stop(t + len + 0.1);
-    note = Math.max(0, Math.min(11, note + [-2, -1, 1, 1, 2][Math.floor(Math.random() * 5)]));
-    pluck(note, len * 0.75, 0.07);
   },
   dip() { if (ready()) pluck(3, 0, 0.04); },
   wrong() { if (ready()) { pluck(-6, 0, 0.09); pluck(-7, 0.07, 0.06); } },

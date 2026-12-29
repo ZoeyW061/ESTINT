@@ -408,10 +408,13 @@ function stitch(chains, n) {
 
 // ---------- 主流程 ----------
 
-export const DEFAULTS = { colors: 14, regions: 190, drift: 0.5, seed: 8 };
+// 再多就累人了
+export const MAX_REGIONS = 150;
+export const DEFAULTS = { colors: 14, regions: 130, drift: 0.5, seed: 8 };
 
 export function buildPuzzle(img, options = {}, onStep = () => {}) {
-  const { colors: K, regions: target, drift, seed } = { ...DEFAULTS, ...options };
+  const { colors: K, regions, drift, seed } = { ...DEFAULTS, ...options };
+  const target = Math.min(MAX_REGIONS, regions); // 说好最多几格，就绝不超过
   const { data, width: W, height: H } = img;
   const N = W * H, rand = mulberry32(seed * 7919 + 13);
   const unit = Math.sqrt(N / (960 * 720)); // 所有尺寸都按画面大小缩放
@@ -510,7 +513,7 @@ export function buildPuzzle(img, options = {}, onStep = () => {}) {
         .sort((a, b) => dist3(pal[a], pal[color[i]]) - dist3(pal[b], pal[color[i]]));
       if (opts.length) color[i] = opts[Math.floor(rand() * Math.min(3, opts.length))];
     }
-    R = mergeSmall(c2.comp, color, W, H, pal, { minArea, minR, target: Infinity });
+    R = mergeSmall(c2.comp, color, W, H, pal, { minArea, minR, target });
   }
 
   // —— 偏移三：少数块干脆换个颜色；顺便保证每个颜色都有活干 ——

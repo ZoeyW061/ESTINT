@@ -135,6 +135,19 @@ dialog p + .acts { margin-top: 20px; }
 .acts .go:disabled { background: #d9dedb; color: #66706b; cursor: default; }
 .fine { font-size: 15px; color: var(--pencil-soft); margin-top: 14px; }
 
+/* 画册：左边一排活页孔 */
+#album { width: min(960px, calc(100vw - 28px)); padding: 26px 28px 22px 66px; background: radial-gradient(circle 6.5px at 30px 20px, #35584c 94%, transparent) 0 0 / 100% 40px repeat-y, var(--sheet); }
+#album[open] { display: flex; flex-direction: column; }
+#album-pages { min-height: 0; overflow-y: auto; margin: 0 -10px; padding: 6px 10px 10px; }
+.pages { display: flex; flex-wrap: wrap; gap: 16px; }
+.pages button { height: 150px; min-width: 112px; padding: 6px; background: #fff; box-shadow: 0 1px 2px rgb(40 40 50 / .35), 0 5px 10px -5px rgb(40 40 50 / .4); color: var(--pencil-soft); font: 16px var(--text); transition: transform .15s; }
+.pages button:not(:disabled):hover { transform: translateY(-3px); }
+.pages button:disabled { cursor: default; box-shadow: none; background: #f1f1ee; }
+.pages canvas { display: block; height: 138px; width: auto; }
+#album-done:not(:empty) + #album-claim { margin-top: 28px; }
+#album-claim p { max-width: 34em; margin-bottom: 14px; }
+#album-claim .plain { margin: 12px 0 0 -18px; color: #35596a; }
+
 /* 锁：一块木板，挖了十二个坑当按键 */
 .thumb-hole { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 #vault { width: min(420px, calc(100vw - 28px)); }
@@ -175,6 +188,10 @@ dialog p + .acts { margin-top: 20px; }
 @media (max-aspect-ratio: 1/1), (max-width: 760px) {
   #table { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; grid-template-areas: "tools" "sheet" "palette"; gap: 12px; justify-content: stretch; }
   .tools { justify-content: flex-end; }
+  #album { padding: 20px 14px 16px 42px; background-position: -12px 0; }
+  .pages { gap: 12px; }
+  .pages button { height: 118px; min-width: 88px; padding: 5px; }
+  .pages canvas { height: 108px; }
   .tools button { grid-auto-flow: column; align-items: center; min-width: 0; min-height: 44px; }
   .tools svg { width: 24px; height: 24px; }
   #sheet { padding: 10px 10px 0; justify-self: center; }

@@ -5,6 +5,7 @@ import { sound } from './sound.js';
 import { askWorker, loadImage } from './engine.js';
 import { drawOne, photoURL } from './library.js';
 import { openVault } from './vault.js';
+import { openAlbum } from './album.js';
 
 const $ = (id) => document.getElementById(id);
 const body = document.body, view = $('view'), canvas = $('canvas'), ctx = canvas.getContext('2d');
@@ -22,6 +23,7 @@ export const game = {
 };
 const setPhase = (p) => { game.phase = p; body.dataset.phase = p; };
 let palette, photoAmount = 0, reveal, intro = 1, ripple = null, wiggle = null, dirty = true, round = 0;
+let viewing = false; // 正在翻画册里的旧画；这时什么都不存档，手头那张的进度不受影响
 
 // ---------- 存档 ----------
 
@@ -42,8 +44,9 @@ function loading(text) {
 }
 
 // pid: 照片库里的编号；packed: 算好的填色题；其余是上次的进度
-async function begin({ pid, packed, order = [], color = 0 }) {
+async function begin({ pid, packed, order = [], color = 0 }, view = false) {
   const mine = ++round;
+  viewing = view; relabel();
   setPhase('loading');
   body.classList.remove('done', 'busy');
   game.strokes = []; ripple = wiggle = null; photoAmount = 0; reveal = null;
@@ -75,10 +78,10 @@ async function begin({ pid, packed, order = [], color = 0 }) {
     intro = calm.matches ? 1 : 0;
     game.introAt = performance.now();
   }
-  if (!valid.length) store.write({ pid, packed, order: [], color: game.color });
+  if (!valid.length && !view) store.write({ pid, packed, order: [], color: game.color });
   if (game.filled.size === puzzle.regions.length) {
     setPhase('done'); body.classList.add('done'); layout(true);
-    photoAmount = await needPhoto() ? 1 : 0;
+    if (!view) { keep(); photoAmount = await needPhoto() ? 1 : 0; } // 翻画册时先看填色画
     if (mine !== round) return;
     $('flip').textContent = photoAmount ? '看填色画' : '看照片';
   } else {
@@ -366,6 +369,7 @@ function fill(r, from) {
   saveProgress();
   count();
   if (puzzle.regions.length - game.filled.size <= 8) needPhoto();
+  if (game.filled.size === puzzle.regions.length) keep();
   if (left) return;
   // 这个颜色找全了：颜料坑空掉，顺手蘸下一个
   setTimeout(() => sound.empty(), 650);
@@ -562,12 +566,46 @@ async function draw() {
 
 function next() {
   if (game.phase === 'loading' && !$('loading').textContent.includes('没能')) return;
+  if (viewing && halfDone()) { begin(store.read()).catch(draw); return; }
   if (game.phase === 'play' && game.filled.size) leave.showModal(); else draw();
 }
 $('change').onclick = next;
-$('again').onclick = next;
+$('again').onclick = () => { if (viewing) showAlbum(); else next(); };
 $('leave-go').onclick = () => { leave.close(); draw(); };
 $('leave-stay').onclick = () => leave.close();
+
+// ---------- 我的画册 ----------
+
+const halfDone = () => { const s = store.read(); return !!s.pid && !!s.packed && (s.order || []).length < s.packed.colors.length; };
+function relabel() {
+  $('change').lastElementChild.textContent = viewing && halfDone() ? '接着画' : '下一张';
+  $('again').textContent = viewing ? '回到画册' : '下一张';
+}
+
+// 填满最后一格就收进画册；同一张又画了一遍，就换成新的这一遍
+function keep() {
+  const { album = [], old = [] } = store.read(), { pid } = game;
+  const same = album.find((e) => e.pid === pid);
+  if (same && same.order?.join() === game.order.join()) return;
+  store.write({ album: [...album.filter((e) => e.pid !== pid), { pid, order: [...game.order], at: Date.now() }], old: old.filter((id) => id !== pid) });
+}
+
+function showAlbum() {
+  const { album = [], old = [] } = store.read();
+  openAlbum({
+    done: album, old,
+    // 认领回来的画没有当时的顺序，就按颜色编号一种一种地填
+    onOpen: ({ pid, order }, packed) => begin({ pid, packed, order: order || packed.colors.map((c, i) => [c, i]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((p) => p[1]) }, true)
+      .catch((e) => { console.error(e); begin(store.read()).catch(draw); }),
+    onClaim: (pid) => {
+      const s = store.read();
+      store.write({ album: [...(s.album || []), { pid, order: null, at: Date.now() }], old: (s.old || []).filter((id) => id !== pid) });
+      showAlbum();
+    },
+    onDismiss: () => { store.write({ old: [] }); showAlbum(); },
+  });
+}
+$('book').onclick = showAlbum;
 
 // ---------- 开始 ----------
 
@@ -576,5 +614,7 @@ addEventListener('orientationchange', () => setTimeout(() => layout(true), 200))
 requestAnimationFrame(tick);
 
 const saved = store.read();
+// 第一次有画册：以前抽到过的都记下来，让人自己认哪些画完了
+if (!saved.album) store.write({ album: [], old: (saved.seen || []).filter((id) => id !== saved.pid) });
 setMute(!!saved.muted);
 if (saved.pid && saved.packed) begin(saved).catch(draw); else draw();

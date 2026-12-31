@@ -13,18 +13,20 @@ const KEY = 'paint-to-reveal-token'; // 旧名字，改了的话已经存好的�
 
 export const photoURL = (id) => `photos/${id}.jpg`;
 
+async function get(path, cache = 'default') {
+  const res = await fetch(`photos/${path}`, { cache });
+  if (!res.ok) throw new Error(`${path} ${res.status}`);
+  return res.json();
+}
+export const getPuzzle = (id) => get(`${id}.json`);
+
 // 先从没画过的里面抽；都画过了就重新来一轮，只是不连着抽到同一张
 export async function drawOne(seen, last) {
-  const get = async (path, cache) => {
-    const res = await fetch(`photos/${path}`, { cache });
-    if (!res.ok) throw new Error(`${path} ${res.status}`);
-    return res.json();
-  };
   const all = await get('index.json', 'no-cache');
   const fresh = all.filter((id) => !seen.includes(id) && id !== last), rest = all.filter((id) => id !== last);
   const from = fresh.length ? fresh : rest.length ? rest : all;
   const id = from[Math.floor(Math.random() * from.length)];
-  return { id, again: !fresh.length, packed: await get(`${id}.json`, 'default') };
+  return { id, again: !fresh.length, packed: await getPuzzle(id) };
 }
 
 // ---------- 令牌 ----------

@@ -19,6 +19,7 @@
     <button id="hint" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5C8.6 8 6 11 6 14.4a6 6 0 0 0 12 0C18 11 15.4 8 12 3.5Z"/><path d="M9 14.6a3 3 0 0 0 2.6 3"/></svg><span>提示</span></button>
     <button id="mute" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.6v4.8h3.4L12 18.4V5.6L7.4 9.6Z"/><path class="wave" d="M15 9.2a4 4 0 0 1 0 5.6M17.6 6.8a7.4 7.4 0 0 1 0 10.4"/></svg><span>声音</span></button>
     <button id="change" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="14" rx="1.6"/><path d="M7.5 12h8.500M12.800 8.800 16 12l-3.200 3.200"/></svg><span>下一张</span></button>
+    <button id="book" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h11.500a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Z"/><path d="M4 7.500h3.500M4 12h3.500M4 16.500h3.500M10.500 15.500l2.600-3.400 1.900 2.200 1.200-1.300 1.300 2.500"/></svg><span>我的画册</span></button>
   </nav>
 
   <section id="sheet" aria-label="画纸">
@@ -63,6 +64,20 @@
     <button id="leave-stay" type="button" class="go" autofocus>接着画</button>
     <button id="leave-go" type="button">换下一张</button>
   </div>
+</dialog>
+
+<dialog id="album" aria-labelledby="album-title">
+  <h2 id="album-title">我的画册</h2>
+  <div id="album-pages">
+    <p id="album-empty">画完一张，就会收进这里。</p>
+    <div id="album-done" class="pages"></div>
+    <div id="album-claim">
+      <p>这几张是有画册之前抽到的，没记下来画没画完。画完过的，点一下收进来。</p>
+      <div id="album-old" class="pages"></div>
+      <button type="button" class="plain" id="album-none">其余的都没画完</button>
+    </div>
+  </div>
+  <div class="acts"><button type="button" class="go" id="album-close" autofocus>合上</button></div>
 </dialog>
 
 <dialog id="vault" aria-label="上传照片">

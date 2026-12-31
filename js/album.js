@@ -39,7 +39,7 @@ async function picture(pid, outline) {
 }
 
 // done: [{pid, order}]，old: 有画册之前抽到过、不知道画没画完的编号
-export async function openAlbum({ done, old, onOpen, onClaim, onDismiss }) {
+export async function openAlbum({ done, old, onOpen, onClaim }) {
   const mine = ++turn, jobs = [];
   const tile = (pid, outline, label, onclick) => {
     const b = document.createElement('button');
@@ -53,7 +53,6 @@ export async function openAlbum({ done, old, onOpen, onClaim, onDismiss }) {
   $('album-old').replaceChildren(...old.map((pid, i) => tile(pid, true, `收进画册：以前抽到的第 ${i + 1} 张`, () => onClaim(pid))));
   $('album-empty').hidden = done.length > 0 || old.length > 0;
   $('album-claim').hidden = !old.length;
-  $('album-none').onclick = onDismiss;
   if (!book.open) { book.showModal(); $('album-pages').scrollTop = 0; }
   for (const [b, pid, outline] of jobs) {
     try {

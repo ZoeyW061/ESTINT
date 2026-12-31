@@ -145,8 +145,7 @@ dialog p + .acts { margin-top: 20px; }
 .pages button:disabled { cursor: default; box-shadow: none; background: #f1f1ee; }
 .pages canvas { display: block; height: 138px; width: auto; }
 #album-done:not(:empty) + #album-claim { margin-top: 28px; }
-#album-claim p { max-width: 34em; margin-bottom: 14px; }
-#album-claim .plain { margin: 12px 0 0 -18px; color: #35596a; }
+#album-claim p { margin-bottom: 12px; }
 
 /* 锁：一块木板，挖了十二个坑当按键 */
 .thumb-hole { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

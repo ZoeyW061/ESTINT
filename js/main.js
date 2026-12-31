@@ -602,7 +602,6 @@ function showAlbum() {
       store.write({ album: [...(s.album || []), { pid, order: null, at: Date.now() }], old: (s.old || []).filter((id) => id !== pid) });
       showAlbum();
     },
-    onDismiss: () => { store.write({ old: [] }); showAlbum(); },
   });
 }
 $('book').onclick = showAlbum;
